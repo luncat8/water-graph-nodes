@@ -31,7 +31,7 @@ getObj().data().action()
 ## runtime
 
 - file:// friendly, classic <script> tags, no modules, no build.
-- guard module.exports so files also run under node.
+- guard module.exports so files also run under node; guard browser boot with `typeof document` so the node loader can run the same files.
 - no internet links: vendor any lib as a local js file.
 
 ## architecture
@@ -51,16 +51,23 @@ getObj().data().action()
 - relevance is decided from head -12. never read a full file just to learn what it is.
 
 - keep this map updated when ownership changes:
-	main.js — owns boot/wiring. edit for load order, boot, wiring.
-	ui.js — owns <ui concern>. edit for <ui changes>.
-	experiments/ — node measurement scripts.
+	config.js — owns parameters. edit for defaults.
+	torus.js — owns wrap/near-copy/intersection geometry. edit for toroidal math.
+	graph.js — owns nodes/segments topology: add/split/merge/subdivide. edit for graph ops.
+	gravity.js — owns gravity vector and virtual elevation drop. edit for direction/inclination.
+	sim.js — owns fixed-step hydraulic phases, injection, conservation counters. edit for physics.
+	scenes.js — owns empty/Test A/Test B construction. edit for scenes.
+	render.js — owns canvas drawing and screen<->world transform. edit for tiles/particles/fill.
+	ui.js — owns DOM controls, gravity widget, tooltips, diagnostics. edit for panel text/bindings.
+	input.js — owns pointer drawing/selection/wheel. edit for mouse maps/spacing.
+	main.js — owns $, boot tail only. edit for boot wiring.
+	experiments/test.js — node assertions; loader derives scripts from index.html, one VM context.
 - new code goes to its owner, never appended "because the file is already there". no owner exists -> new file + header + map entry.
 - Keep files under ~600 lines where practical. Go beyond that only with a reason
 - moves are pure moves: contiguous ranges, snap to enclosing declarations, no behavior change.
 - refactor or dedup mixed into a move = defect. separate plan, record the idea as a finding.
 
-- findings-pitfalls.md — notes and pitfalls for LLM agents.
-- skills/ — write if found a good way to do something.
+- findings-pitfalls-skills.md — pitfalls and reusable good ways for LLM agents. write it when a good way is found.
 - archive/ — implemented plans, worklogs.
 
 ## plans
@@ -68,6 +75,7 @@ getObj().data().action()
 - plan*.md is NOT the implementation log. final plan = standalone design artifact, written as if implemented today: no references to chat, to what was tried, or to what was done. usable for a fork or reimplementation.
 - plan numbers (0.1, gui.1) identify subjects, not version or execution order. ok to continue old numbers by subject and implement in any useful order.
 - drafts (0.1.x-draft.md) — human thoughts about goals and design. user prompts may be stored as drafts to keep a reference of the global task.
+- active plans live at repo root (`plan-0.1-*.md`); on completion move to `archive/` beside their worklog.
 
 ## worklogs
 
@@ -113,6 +121,7 @@ Scope = blast radius of the change. Never "run everything to be safe".
 - A previous stage's validation still stands until something it covers changes. Do not rerun to feel safe.
 - Batch checks at checkpoints. Never run per file inside one move. Running the full suite is wasted CPU.
 - Manual pass list (look, sound, feel, interaction) lives in the plan.
+- this repo: L0 = `node --check` on changed scripts; L1/L2 = `node experiments/test.js`.
 - commit must be logical change that passes L0 and L1 on its own (keeps `git bisect` reliable).
 
 ## workflow
@@ -137,8 +146,7 @@ if user select or ask to stop: end the job with a next step suggestion (prompt t
 
 [rewritten each phase, never accumulated. only constraints that matter right now. delete lines that stopped mattering.]
 
-e.g. splitting ui.js per plan 0.4: dom_smoke after each move, benches at end only.
-e.g. experiment loader derives scripts from index.html and runs them in one VM context.
+implementing draft/prompt.md per plan-0.1..0.3: node --check per batch, experiments/test.js at each stage end, full manual pass at completion. plans committed separately before code.
 
 if something is not clear or you have better idea than draft - ask user with few variants, do not guess what user mean.
 
