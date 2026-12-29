@@ -37,6 +37,9 @@ function segLenRes(seg) {
 	seg.len = Math.hypot(seg.dx, seg.dy);
 	seg.res = CFG.baseRes * seg.len;
 }
+function refreshRes() {
+	for (let i = 0; i < GR.segs.length; i++) segLenRes(GR.segs[i]);
+}
 function samePlace(s, na, nb, dx, dy) {
 	if (s.na === na && s.nb === nb) return Math.abs(s.dx - dx) < 1e-9 && Math.abs(s.dy - dy) < 1e-9;
 	if (s.na === nb && s.nb === na) return Math.abs(s.dx + dx) < 1e-9 && Math.abs(s.dy + dy) < 1e-9;
@@ -438,4 +441,4 @@ function addDrawSeg(x1, y1, x2, y2, startNode) {
 	DRAWRES.y = ey;
 	return DRAWRES;
 }
-if (typeof module !== "undefined") module.exports = { GR, HITNODE, HITSEG, DRAWRES, areaOf, addNodeXY, addSegDisp, findSegBetween, removeSeg, removeNode, clearGraph, resizeNode, nearestNodeAt, hitNodeAt, nearestSegAt, subdivideSeg, splitSegAt, mergeNodes, addDrawSeg, degreeOf, relaxChain, relaxChainsAt };
+if (typeof module !== "undefined") module.exports = { GR, HITNODE, HITSEG, DRAWRES, areaOf, addNodeXY, addSegDisp, findSegBetween, removeSeg, removeNode, clearGraph, resizeNode, refreshRes, nearestNodeAt, hitNodeAt, nearestSegAt, subdivideSeg, splitSegAt, mergeNodes, addDrawSeg, degreeOf, relaxChain, relaxChainsAt };

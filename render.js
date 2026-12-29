@@ -1,7 +1,9 @@
 // owns: canvas drawing and screen<->world transform
 // edit for: tiles/particles/fill
 const VIEW = { rotate: false, cw: 1280, ch: 800, dpr: 1, phi: 0, cos: 1, sin: 0 };
-const FLOW_COLORS = ["#41506b", "#3f7fbf", "#57c8ff", "#ffb35c"];
+const FLOW_IDLE = "#41506b";
+const FLOW_POS = ["#3f7fbf", "#57c8ff", "#d6f3ff"];
+const FLOW_NEG = ["#c98a3f", "#ffb35c", "#ffe3b3"];
 const _w2s = { x: 0, y: 0 };
 let cv = null, ctx = null, _lastTs = 0, _frameNo = 0;
 function setRotate(on) {
@@ -64,6 +66,11 @@ function flowBucket(rate) {
 	if (a < 1500) return 2;
 	return 3;
 }
+function segColor(rate) {
+	const b = flowBucket(rate);
+	if (b === 0) return FLOW_IDLE;
+	return (rate > 0 ? FLOW_POS : FLOW_NEG)[b - 1];
+}
 function draw() {
 	if (!ctx) return;
 	validateSel();
@@ -101,7 +108,7 @@ function draw() {
 				worldToScreen(ax + s.dx, ay + s.dy, _w2s);
 				const sx2 = _w2s.x, sy2 = _w2s.y;
 				if ((sx1 < -60 && sx2 < -60) || (sx1 > VIEW.cw + 60 && sx2 > VIEW.cw + 60) || (sy1 < -60 && sy2 < -60) || (sy1 > VIEW.ch + 60 && sy2 > VIEW.ch + 60)) continue;
-				ctx.strokeStyle = FLOW_COLORS[flowBucket(s.actRate)];
+				ctx.strokeStyle = segColor(s.actRate);
 				ctx.beginPath();
 				ctx.moveTo(sx1, sy1);
 				ctx.lineTo(sx2, sy2);
@@ -124,7 +131,7 @@ function draw() {
 					ctx.save();
 					ctx.translate((sx1 + sx2) * 0.5, (sy1 + sy2) * 0.5);
 					ctx.rotate(ang);
-					ctx.fillStyle = "#ffb35c";
+					ctx.fillStyle = "#f2f8ff";
 					ctx.beginPath();
 					ctx.moveTo(6, 0);
 					ctx.lineTo(-4, -3.5);

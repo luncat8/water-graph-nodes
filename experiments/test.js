@@ -12,7 +12,7 @@ sandbox.globalThis = sandbox;
 vm.createContext(sandbox);
 for (const src of srcs) vm.runInContext(fs.readFileSync(path.join(root, src), "utf8"), sandbox, { filename: src });
 const ev = (c) => vm.runInContext(c, sandbox);
-const A = ev("({CFG,GR,GRAV,SIM,EDIT,SEL,HOV,VIEW,HIT,segSegHit,addNodeXY,addSegDisp,findSegBetween,clearGraph,mergeNodes,removeNode,degreeOf,relaxChainsAt,resizeNode,nearestNodeAt,addDrawSeg,setGravity,setGravityVec,dropOf,loadScene,serializeGraph,restoreGraph,saveGraph,simStep,simAdvance,simResetTotals,totalWater,fillTotals,injectTo,injectRandom,drainNode,setRotate,worldToScreen,screenToWorld,strokeBegin,strokeMove,strokeEnd,updateHover,deleteSelection,nodeTipText,segTipText,uiSyncGravity})");
+const A = ev("({CFG,GR,GRAV,SIM,EDIT,SEL,HOV,VIEW,HIT,segSegHit,addNodeXY,addSegDisp,findSegBetween,clearGraph,mergeNodes,removeNode,degreeOf,relaxChainsAt,resizeNode,refreshRes,nearestNodeAt,addDrawSeg,setGravity,setGravityVec,dropOf,loadScene,serializeGraph,restoreGraph,saveGraph,simStep,simAdvance,simResetTotals,totalWater,fillTotals,injectTo,injectRandom,drainNode,setRotate,worldToScreen,screenToWorld,strokeBegin,strokeMove,strokeEnd,updateHover,deleteSelection,nodeTipText,segTipText,segColor,uiSyncGravity})");
 let passed = 0, failed = 0;
 function test(name, fn) {
 	try { fn(); passed++; console.log("ok " + name); }
@@ -421,6 +421,43 @@ test("gravity_control_vector", () => {
 	assert.strictEqual(A.GRAV.s, 0, "dead zone");
 	A.setGravityVec(0, 35);
 	approx(A.GRAV.s, 0.5, 1e-12, "half inclination");
+});
+
+test("live_physics_controls_recompute_derived_state", () => {
+	fresh();
+	const a = A.addNodeXY(100, 100), b = A.addNodeXY(160, 100);
+	const s = A.addSegDisp(a, b, 60, 0);
+	approx(s.res, A.CFG.baseRes * 60, 1e-12, "initial resistance");
+	A.CFG.baseRes = 1.2e-3;
+	A.refreshRes();
+	approx(s.res, 1.2e-3 * 60, 1e-12, "resistance after live change");
+	const c = A.addNodeXY(100, 160);
+	const s2 = A.addSegDisp(a, c, 0, 60);
+	A.CFG.slopeK = 3;
+	approx(A.dropOf(s2), 180, 1e-9, "drop uses live slope");
+	approx(A.dropOf(s), 0, 1e-9, "horizontal drop");
+	A.CFG.slopeK = 1.5;
+	A.CFG.baseRes = 6e-4;
+	A.refreshRes();
+});
+
+test("live_spacing_changes_placement", () => {
+	fresh();
+	A.CFG.L = 20;
+	A.strokeBegin(100, 100);
+	A.strokeMove(160, 100);
+	A.strokeEnd(160, 100);
+	assert.ok(nodeAt(120, 100), "node at first 20px placement");
+	assert.ok(nodeAt(140, 100), "node at second 20px placement");
+	A.CFG.L = 30;
+});
+
+test("segment_color_encodes_direction_and_magnitude", () => {
+	assert.strictEqual(A.segColor(0), "#41506b", "idle");
+	assert.strictEqual(A.segColor(-0), "#41506b", "negative zero idle");
+	assert.ok(A.segColor(10) !== A.segColor(-10), "sign changes hue");
+	assert.ok(A.segColor(1600) !== A.segColor(10), "magnitude changes shade");
+	assert.ok(A.segColor(-1600) !== A.segColor(-10), "negative magnitude changes shade");
 });
 
 

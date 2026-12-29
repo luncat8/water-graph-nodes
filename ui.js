@@ -1,6 +1,7 @@
 // owns: DOM controls, gravity widget, tooltips, diagnostics
 // edit for: panel text/bindings
 let elPause = null, elReset = null, elSpeed = null, elScene = null;
+let elSlope = null, elRes = null, elSpacing = null;
 let elInjAmt = null, elInjMin = null, elInjMax = null, elChkRange = null, elInject = null, elInjMsg = null;
 let elGrav = null, elGravCtx = null, elGravVal = null;
 let elChkRotate = null, elChkAdaptive = null, elChkDiag = null, elDiag = null, elTip = null, elChkRain = null;
@@ -58,7 +59,7 @@ function segTipText(seg) {
 	const dir = seg.actRate > 1e-7 ? "A->B" : seg.actRate < -1e-7 ? "B->A" : "none";
 	return "segment #" + seg.id + " " + seg.na.id + "->" + seg.nb.id + " " + dir +
 		"\nlength=" + fmt(seg.len) + " resistance=" + seg.res.toExponential(2) +
-		"\ndrop=" + fmt(drop) + " potential=" + fmt(pot) +
+		"\ndrop=" + fmt(drop) + " depthDiff=" + fmt(seg.na.water / seg.na.area - seg.nb.water / seg.nb.area) + " potential=" + fmt(pot) +
 		"\nproposed=" + fmt(pot / seg.res, 0) + "/s actual=" + fmt(seg.actRate, 0) + "/s";
 }
 function uiHideTip() {
@@ -105,6 +106,9 @@ function initUi() {
 	elReset = $("btnReset");
 	elSpeed = $("speedSel");
 	elScene = $("sceneSel");
+	elSlope = $("slopeInp");
+	elRes = $("resInp");
+	elSpacing = $("spacingInp");
 	elInjAmt = $("injAmt");
 	elInjMin = $("injMin");
 	elInjMax = $("injMax");
@@ -128,6 +132,12 @@ function initUi() {
 	elReset.onclick = () => loadScene(elScene.value);
 	elSpeed.onchange = () => { SIM.speed = parseFloat(elSpeed.value) || 1; };
 	elScene.onchange = () => loadScene(elScene.value);
+	elSlope.value = CFG.slopeK;
+	elRes.value = CFG.baseRes;
+	elSpacing.value = CFG.L;
+	elSlope.onchange = () => { const v = parseFloat(elSlope.value); if (isFinite(v) && v >= 0) CFG.slopeK = v; };
+	elRes.onchange = () => { const v = parseFloat(elRes.value); if (isFinite(v) && v > 0) { CFG.baseRes = v; refreshRes(); } };
+	elSpacing.onchange = () => { const v = parseFloat(elSpacing.value); if (isFinite(v) && v >= 1) CFG.L = v; };
 	elInjAmt.value = CFG.injectAmt;
 	elInject.onclick = () => {
 		let amt = parseFloat(elInjAmt.value);
