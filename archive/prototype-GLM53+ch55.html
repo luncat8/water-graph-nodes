@@ -1,0 +1,722 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>water graph — best-of</title>
+<style>
+  html,body{margin:0;height:100%;overflow:hidden;background:#0b0f14;color:#dbe4ee;
+    font:13px/1.45 system-ui,Segoe UI,sans-serif}
+  #map{position:fixed;inset:0;display:block;cursor:crosshair}
+  #panel{position:fixed;left:12px;top:12px;width:300px;box-sizing:border-box;
+    background:rgba(13,19,27,.92);border:1px solid #263241;border-radius:10px;
+    padding:12px;z-index:5}
+  #title{font-weight:700;margin-bottom:8px;cursor:pointer;user-select:none;-webkit-user-select:none}
+  #tgl{float:right;color:#5c6b7d}
+  .row{display:flex;align-items:center;gap:8px;margin:8px 0}
+  .row label{width:86px;color:#94a3b8;flex:none}
+  .val{color:#facc15;white-space:nowrap}
+  input[type=range]{flex:1;accent-color:#f59e0b}
+  input[type=number]{width:64px;background:#0d1218;color:#dbe4ee;
+    border:1px solid #334155;border-radius:5px;padding:3px 5px}
+  select{width:70px;flex:none;background:#0d1218;color:#dbe4ee;border:1px solid #334155;
+    border-radius:5px;padding:3px 5px;font:inherit}
+  button{background:#1e293b;color:#dbe4ee;border:1px solid #334155;border-radius:6px;
+    padding:6px 8px;cursor:pointer;flex:1;font:inherit}
+  button:hover{background:#273549}
+  button.on{background:#3a2f16;border-color:#8a6d1f;color:#ffd27d}
+  #stats{color:#94a3b8;margin-top:8px;min-height:1.2em}
+  #hints{color:#5c6b7d;font-size:11px;margin-top:8px}
+  #tip{position:fixed;display:none;white-space:pre;background:rgba(10,15,22,.94);
+    border:1px solid #475569;border-radius:6px;padding:7px 9px;pointer-events:none;z-index:9}
+  #dir{display:block;cursor:pointer}
+</style>
+</head>
+<body>
+<canvas id="map"></canvas>
+
+<div id="panel">
+  <div id="title">water graph — best-of <span id="tgl">▾</span></div>
+  <div id="pbody">
+    <div class="row">
+      <canvas id="dir" width="84" height="84"></canvas>
+      <div style="flex:1">
+        <div class="row" style="margin:0"><label>dir</label><span class="val" id="dirv"></span></div>
+        <div class="row" style="margin:6px 0"><label>tilt</label>
+          <input id="tilt" type="range" min="0" max="90" step="1" value="30">
+          <span class="val" id="tiltv"></span></div>
+        <div style="color:#5c6b7d;font-size:11px">plane tilts toward dir · g = sin(tilt)</div>
+      </div>
+    </div>
+    <div class="row"><label>node size</label><span class="val" id="sizeR"></span></div>
+    <div class="row"><label>spacing N</label>
+      <input id="npx" type="number" min="4" max="60" step="1" value="10"><span>px</span></div>
+    <div class="row">
+      <button id="bRun">Pause</button>
+      <button id="bWater">+ water</button>
+      <button id="bDrain">drain</button>
+      <button id="bClear">clear</button>
+    </div>
+    <div class="row">
+      <button id="bRing" title="vertical ring closed through the Y wrap; water circulates forever">ring</button>
+      <button id="bFan" title="fan test: branches at 180/100/90/80 deg from up">fan</button>
+      <button id="bDemo" title="mesh patch + ridge + crossing chain">demo</button>
+    </div>
+    <div class="row">
+      <button id="bFill" title="fill selected node to 250% (overfull -> pressure)">fill sel</button>
+      <button id="bEmpty" title="empty selected node">empty sel</button>
+      <button id="bSave" title="save graph to localStorage">save</button>
+      <button id="bLoad" title="load graph from localStorage">load</button>
+    </div>
+    <div class="row">
+      <button id="bRain" title="toggle rain: drips water onto random nodes">rain off</button>
+      <select id="speed" title="simulation speed">
+        <option value="0.5">0.5×</option>
+        <option value="1" selected>1×</option>
+        <option value="2">2×</option>
+        <option value="4">4×</option>
+      </select>
+    </div>
+    <div class="row"><label>conduct</label>
+      <input id="kcond" type="range" min="2" max="16" step="0.5" value="6">
+      <span class="val" id="kcondv"></span></div>
+    <div class="row"><label>relax</label>
+      <input id="tauf" type="range" min="0.05" max="1" step="0.05" value="0.3">
+      <span class="val" id="taufv"></span></div>
+    <div id="stats"></div>
+    <div id="hints">
+      ctrl+drag — draw nodes / segments · drag — pan · wheel — zoom to cursor<br>
+      shift+wheel — node size (hovered / selected, else default) · click — select<br>
+      del — remove · esc — deselect · space — pause/run · hover — info · ids shown at zoom ≥ 1.5×<br>
+      map wraps in x and y · fill = water/capacity · dashes+arrows = flow · red = overfull
+    </div>
+  </div>
+</div>
+<div id="tip"></div>
+
+<script>
+'use strict';
+/* best-of merge: GA base (pan/zoom camera, fixed 60 Hz sim, mesh junctions,
+   tooltips, arrowheads, checkerboard tiles) + GB scenes (ring / fan)
+   + fill/empty selected node, rain, sim speed, conductance/relaxation
+   sliders, localStorage save/load, hovered-segment highlight, node id
+   labels at zoom >= 1.5x, collapsible panel. */
+
+/* ---------- geometry: torus tile ---------- */
+const MW=800, MH=500;
+const wrapX=x=>((x%MW)+MW)%MW;
+const wrapY=y=>((y%MH)+MH)%MH;
+function wrapD(d,m){ d=((d%m)+m)%m; return d>m/2 ? d-m : d; }
+
+function piecesOf(ax,ay,bx,by){           // 1..3 pieces inside [0,MW]x[0,MH]
+  const dx=wrapD(bx-ax,MW), dy=wrapD(by-ay,MH);
+  const ex=ax+dx, ey=ay+dy, evs=[];
+  if(ex>=MW) evs.push({t:(MW-ax)/dx, ax:1, s:-MW});
+  else if(ex<0) evs.push({t:-ax/dx, ax:1, s:MW});
+  if(ey>=MH) evs.push({t:(MH-ay)/dy, ax:0, s:-MH});
+  else if(ey<0) evs.push({t:-ay/dy, ax:0, s:MH});
+  evs.sort((p,q)=>p.t-q.t);
+  let ox=0, oy=0, px=ax, py=ay; const out=[];
+  for(const e of evs){
+    const qx=ax+dx*e.t+ox, qy=ay+dy*e.t+oy;
+    if(Math.abs(qx-px)>1e-9||Math.abs(qy-py)>1e-9) out.push([px,py,qx,qy]);
+    if(e.ax) ox+=e.s; else oy+=e.s;
+    px=ax+dx*e.t+ox; py=ay+dy*e.t+oy;
+  }
+  if(Math.abs(bx-px)>1e-9||Math.abs(by-py)>1e-9) out.push([px,py,bx,by]);
+  return out;
+}
+function segInt(p,q){
+  const d1x=p[2]-p[0], d1y=p[3]-p[1], d2x=q[2]-q[0], d2y=q[3]-q[1];
+  const den=d1x*d2y-d1y*d2x; if(Math.abs(den)<1e-9) return null;
+  const t=((q[0]-p[0])*d2y-(q[1]-p[1])*d2x)/den;
+  const u=((q[0]-p[0])*d1y-(q[1]-p[1])*d1x)/den;
+  return (t<0.03||t>0.97||u<0.03||u>0.97) ? null : {x:p[0]+d1x*t, y:p[1]+d1y*t};
+}
+
+/* ---------- constants / state ---------- */
+const TAU=Math.PI*2;
+const CAPF=1.0;      // capacity = CAPF * r^2
+let KCond=6, KP=0.02, KLEVEL=0.30;  // conductance (slider), overfill pressure, level drive
+let TAUf=0.3;                          // flow relaxation time (slider)
+const DASHK=8, FREF=4;
+
+let nodes=[], segs=[], nid=0;
+let dir=0, tilt=30*Math.PI/180, dirDeg=0, tiltDeg=30;
+let defR=6, N=10, running=true, speed=1;
+let sel=null, hoverN=null, hoverS=null;
+let cam={x:0,y:0}, zoom=1;             // cam = world coord at screen (0,0)
+let drawing=false, lastNode=null, penPrev={x:0,y:0}, stepLeft=10;
+let drag=null, mouse={x:0,y:0};
+let rainOn=false, rainAcc=0;
+let note='', noteTill=0;
+function say(t){ note=t; noteTill=performance.now()+2600; }
+
+/* ---------- graph ops ---------- */
+const cap=n=>CAPF*n.r*n.r;
+const snapR=()=>Math.max(N*0.7,8), mergeR=()=>Math.max(N*0.45,5);
+const minLen=()=>Math.max(N*0.35,3.5), maxLen=()=>N*2.2;
+const segLen=s=>Math.hypot(wrapD(s.B.x-s.A.x,MW), wrapD(s.B.y-s.A.y,MH));
+const samePair=(a,b)=>(a.A===b.A&&a.B===b.B)||(a.A===b.B&&a.B===b.A);
+
+function makeNode(x,y,r){ const n={id:nid++,x:wrapX(x),y:wrapY(y),r,water:0,p:0,flash:0};
+  nodes.push(n); return n; }
+function findNode(x,y,rad){
+  let best=null, bd=rad*rad;
+  for(const n of nodes){ const dx=wrapD(n.x-x,MW), dy=wrapD(n.y-y,MH), d=dx*dx+dy*dy;
+    if(d<bd){ bd=d; best=n; } }
+  return best;
+}
+const degree=n=>segs.reduce((d,s)=>d+(s.A===n||s.B===n?1:0),0);
+
+function mergeNodes(u,v){
+  if(!u||!v||u===v) return;
+  if(u.r<v.r){ const t=u; u=v; v=t; }              // keep larger
+  const k=(v.r*v.r)/(u.r*u.r+v.r*v.r);
+  u.x=wrapX(u.x+wrapD(v.x-u.x,MW)*k); u.y=wrapY(u.y+wrapD(v.y-u.y,MH)*k);
+  u.r=Math.min(20,Math.hypot(u.r,v.r)); u.water+=v.water;
+  u.flash=Math.max(u.flash,v.flash);
+  if(sel===v)sel=u; if(hoverN===v)hoverN=u; if(lastNode===v)lastNode=u;
+  segs=segs.filter(s=>{ if(s.A===v)s.A=u; if(s.B===v)s.B=u; return s.A!==s.B; });
+  nodes=nodes.filter(n=>n!==v);
+}
+function subdivide(s){
+  const dx=wrapD(s.B.x-s.A.x,MW), dy=wrapD(s.B.y-s.A.y,MH);
+  const m=makeNode(s.A.x+dx/2, s.A.y+dy/2, defR);
+  segs=segs.filter(x=>x!==s);
+  segs.push({A:s.A,B:m,f:s.f,ph:s.ph},{A:m,B:s.B,f:s.f,ph:s.ph});
+}
+function findClosePair(rad){
+  const rr=rad*rad;
+  for(let i=0;i<nodes.length;i++) for(let j=i+1;j<nodes.length;j++){
+    const dx=wrapD(nodes[j].x-nodes[i].x,MW), dy=wrapD(nodes[j].y-nodes[i].y,MH);
+    if(dx*dx+dy*dy<rr) return [nodes[i],nodes[j]];
+  } return null;
+}
+function normalize(){
+  for(let g=0;g<90;g++){
+    let s=segs.find(x=>segLen(x)<minLen()); if(s){ mergeNodes(s.A,s.B); continue; }
+    let d=null; outer: for(let i=0;i<segs.length;i++) for(let j=i+1;j<segs.length;j++)
+      if(samePair(segs[i],segs[j])){ d=segs[j]; break outer; }
+    if(d){ segs=segs.filter(x=>x!==d); continue; }
+    const p=findClosePair(mergeR()); if(p){ mergeNodes(p[0],p[1]); continue; }
+    const L=segs.find(x=>segLen(x)>maxLen()); if(L){ subdivide(L); continue; }
+    break;
+  }
+}
+function link(a,b){
+  if(!a||!b||a===b || segs.some(s=>samePair(s,{A:a,B:b}))) return;
+  const s={A:a,B:b,f:0,ph:0}; segs.push(s); crossSegs(s);
+}
+function crossSegs(root){
+  const work=[root]; let ops=0;
+  while(work.length && ops++<200){
+    const s=work.pop(), ps=piecesOf(s.A.x,s.A.y,s.B.x,s.B.y); let hit=null;
+    outer: for(const v of segs){
+      if(v===s||v.A===s.A||v.B===s.A||v.A===s.B||v.B===s.B) continue;
+      for(const p of ps) for(const q of piecesOf(v.A.x,v.A.y,v.B.x,v.B.y)){
+        const I=segInt(p,q); if(I){ hit={v,P:I}; break outer; }
+      }
+    }
+    if(!hit) continue;
+    const jn=findNode(hit.P.x,hit.P.y,snapR()) || makeNode(hit.P.x,hit.P.y,defR);
+    const splitV=jn!==hit.v.A&&jn!==hit.v.B, splitS=jn!==s.A&&jn!==s.B;
+    if(splitV||splitS){
+      const news=[];
+      if(splitV) news.push({A:hit.v.A,B:jn,f:hit.v.f,ph:hit.v.ph},{A:jn,B:hit.v.B,f:hit.v.f,ph:hit.v.ph});
+      if(splitS) news.push({A:s.A,B:jn,f:s.f,ph:s.ph},{A:jn,B:s.B,f:s.f,ph:s.ph});
+      segs=segs.filter(x=>!(x===s&&splitS)&&!(x===hit.v&&splitV));
+      segs.push(...news); work.push(...news);
+    }
+  }
+}
+
+/* ---------- canvas / camera ---------- */
+const cv=document.getElementById('map'), ctx=cv.getContext('2d');
+const tip=document.getElementById('tip');
+let cw=0, ch=0;
+function resize(){
+  const d=window.devicePixelRatio||1; cw=innerWidth; ch=innerHeight;
+  cv.width=Math.round(cw*d); cv.height=Math.round(ch*d);
+  cv.style.width=cw+'px'; cv.style.height=ch+'px';
+  ctx.setTransform(d,0,0,d,0,0);
+}
+addEventListener('resize',resize); resize();
+function homeView(){ zoom=1; cam.x=MW/2-cw/2; cam.y=MH/2-ch/2; }
+
+function absFromClient(cx,cy){
+  const r=cv.getBoundingClientRect();
+  const sx=cx-r.left, sy=cy-r.top;
+  return {x:cam.x+sx/zoom, y:cam.y+sy/zoom, sx, sy};
+}
+const wrapped=a=>({x:wrapX(a.x), y:wrapY(a.y)});
+function unwrappedNear(n,px,py){
+  return {x:n.x+Math.round((px-n.x)/MW)*MW, y:n.y+Math.round((py-n.y)/MH)*MH};
+}
+
+/* ---------- stroke ---------- */
+function addStrokeNode(x,y){
+  const n=findNode(x,y,snapR()) || makeNode(x,y,defR);
+  if(lastNode && lastNode!==n){ link(lastNode,n); normalize(); }
+  lastNode=n;
+}
+function feed(px,py){                              // absolute (unwrapped) pen coords
+  let dx=px-penPrev.x, dy=py-penPrev.y, L=Math.hypot(dx,dy), g=0;
+  while(L>=stepLeft && g++<40){
+    const t=stepLeft/L; penPrev.x+=dx*t; penPrev.y+=dy*t;
+    addStrokeNode(wrapX(penPrev.x), wrapY(penPrev.y));
+    dx=px-penPrev.x; dy=py-penPrev.y; L=Math.hypot(dx,dy); stepLeft=N;
+  }
+  stepLeft-=L;
+  if(Math.hypot(px-penPrev.x,py-penPrev.y)>N*40){ penPrev={x:px,y:py}; stepLeft=N; }
+}
+
+cv.addEventListener('mousedown',e=>{
+  if(e.button!==0) return;
+  if(e.ctrlKey||e.metaKey){
+    drawing=true; hoverN=hoverS=null; tip.style.display='none';
+    const a=absFromClient(e.clientX,e.clientY), w=wrapped(a);
+    const n=findNode(w.x,w.y,snapR()) || makeNode(w.x,w.y,defR);
+    lastNode=n; penPrev=unwrappedNear(n,a.x,a.y); stepLeft=N;
+  } else {
+    drag={sx:e.clientX, sy:e.clientY, camx:cam.x, camy:cam.y, moved:false};
+  }
+});
+addEventListener('mousemove',e=>{
+  mouse={x:e.clientX,y:e.clientY};
+  if(drawing){ const a=absFromClient(e.clientX,e.clientY); feed(a.x,a.y); return; }
+  if(drag){
+    const dx=e.clientX-drag.sx, dy=e.clientY-drag.sy;
+    if(Math.abs(dx)+Math.abs(dy)>3) drag.moved=true;
+    if(drag.moved){ cam.x=drag.camx-dx/zoom; cam.y=drag.camy-dy/zoom; tip.style.display='none'; }
+    return;
+  }
+  const h=hoverTest(wrapped(absFromClient(e.clientX,e.clientY)));
+  hoverN=h?.n||null; hoverS=h?.s||null;
+  if(h){ tip.style.display='block'; placeTip(); } else tip.style.display='none';
+});
+addEventListener('mouseup',e=>{
+  if(drawing){ drawing=false; lastNode=null; normalize(); }
+  else if(drag && !drag.moved){
+    const w=wrapped(absFromClient(e.clientX,e.clientY)); let best=null, bd=1e9;
+    for(const n of nodes){
+      const d=Math.hypot(wrapD(n.x-w.x,MW), wrapD(n.y-w.y,MH));
+      if(d<bd && d<n.r+6/zoom){ bd=d; best=n; }
+    } sel=best;
+  }
+  drag=null;
+});
+cv.addEventListener('mouseleave',()=>{ hoverN=hoverS=null; tip.style.display='none'; });
+cv.addEventListener('contextmenu',e=>e.preventDefault());
+cv.addEventListener('wheel',e=>{
+  e.preventDefault();
+  if(e.shiftKey){                                  // continuous radius
+    const a=absFromClient(e.clientX,e.clientY), w=wrapped(a);
+    const n=hoverN||sel||findNode(w.x,w.y,snapR());
+    const f=e.deltaY<0?1.12:0.89;
+    if(n) n.r=Math.min(20,Math.max(3,n.r*f)); else defR=Math.min(20,Math.max(3,defR*f));
+    return;
+  }
+  const before=absFromClient(e.clientX,e.clientY); // zoom-to-cursor
+  zoom=Math.min(3,Math.max(0.35, zoom*(e.deltaY<0?1.1:0.9)));
+  cam.x=before.x-before.sx/zoom; cam.y=before.y-before.sy/zoom;
+},{passive:false});
+addEventListener('keydown',e=>{
+  const tag=(document.activeElement?.tagName)||'';
+  if(tag==='INPUT'||tag==='SELECT') return;
+  if((e.key==='Delete'||e.key==='Backspace')&&sel){
+    segs=segs.filter(s=>s.A!==sel&&s.B!==sel);
+    nodes=nodes.filter(n=>n!==sel); sel=null;
+  }
+  if(e.key==='Escape') sel=null;
+  if(e.key===' '){ running=!running; bRunEl.textContent=running?'Pause':'Run'; e.preventDefault(); }
+});
+
+const distPtSeg=(px,py,q)=>{
+  const dx=q[2]-q[0], dy=q[3]-q[1], L2=dx*dx+dy*dy;
+  let t=L2>0?((px-q[0])*dx+(py-q[1])*dy)/L2:0; t=Math.max(0,Math.min(1,t));
+  return Math.hypot(px-(q[0]+dx*t), py-(q[1]+dy*t));
+};
+function hoverTest(p){
+  let bn=null, bd=1e9;
+  for(const n of nodes){
+    const d=Math.hypot(wrapD(n.x-p.x,MW), wrapD(n.y-p.y,MH))-n.r;
+    if(d<5/zoom && d<bd){ bd=d; bn=n; }
+  }
+  if(bn) return {n:bn};
+  let bs=null, bsd=6/zoom;
+  for(const s of segs) for(const q of piecesOf(s.A.x,s.A.y,s.B.x,s.B.y)){
+    const d=distPtSeg(p.x,p.y,q); if(d<bsd){ bsd=d; bs=s; }
+  }
+  return bs ? {s:bs} : null;
+}
+
+/* ---------- tooltip ---------- */
+function nodeInfo(n){
+  const c=cap(n);
+  return `node #${n.id}  (${n.x|0}, ${n.y|0})\n`
+    +`size r=${n.r.toFixed(1)}  cap=${c.toFixed(1)}\n`
+    +`water ${n.water.toFixed(1)} / ${c.toFixed(1)}  (${Math.round(100*n.water/Math.max(c,1e-6))}%)\n`
+    +`links ${degree(n)}${sel===n?'  [selected]':''}`
+    +(n.water>c?`\noverfull +${(n.water-c).toFixed(1)} -> pressure`:'');
+}
+function segInfo(s){
+  const dx=wrapD(s.B.x-s.A.x,MW), dy=wrapD(s.B.y-s.A.y,MH), L=Math.hypot(dx,dy);
+  const C=KCond*(s.A.r+s.B.r)/Math.max(L,1e-6);
+  return `seg #${s.A.id} -- #${s.B.id}\n`
+    +`flow ${s.f.toFixed(2)} u/s  -> ${s.f>=0?'#'+s.B.id:'#'+s.A.id}\n`
+    +`speed ${Math.min(100,Math.round(100*Math.abs(s.f)/FREF))}%  length ${L.toFixed(0)}px\n`
+    +`resistance ${(1/C).toFixed(2)}  head ${driveOf(s).toFixed(3)}`;
+}
+function placeTip(){
+  let x=mouse.x+14, y=mouse.y+14;
+  if(x+tip.offsetWidth>cw-8) x=mouse.x-tip.offsetWidth-12;
+  if(y+tip.offsetHeight>ch-8) y=mouse.y-tip.offsetHeight-12;
+  tip.style.left=Math.max(4,x)+'px'; tip.style.top=Math.max(4,y)+'px';
+}
+
+/* ---------- simulation ---------- */
+function driveOf(s){
+  const dx=wrapD(s.B.x-s.A.x,MW), dy=wrapD(s.B.y-s.A.y,MH), L=Math.hypot(dx,dy);
+  if(L<1e-4) return 0;
+  const gm=Math.sin(tilt);
+  return (Math.cos(dir)*gm*dx/L + Math.sin(dir)*gm*dy/L)
+       + KLEVEL*(s.A.water/Math.max(cap(s.A),1e-6) - s.B.water/Math.max(cap(s.B),1e-6))
+       + KP*(s.A.p-s.B.p);
+}
+function sim(dt){
+  if(!nodes.length) return;
+  for(const n of nodes) n.p=Math.max(0, n.water-cap(n));
+  for(const s of segs){
+    const L=segLen(s); if(L<1e-4){ s.f=0; continue; }
+    const C=KCond*(s.A.r+s.B.r)/L;
+    s.f+=(C*driveOf(s)-s.f)*Math.min(1,dt/TAUf);
+    s.ph=(s.ph+s.f*DASHK*dt)%997;
+  }
+  const outs=new Map(nodes.map(n=>[n,[]]));
+  for(const s of segs){
+    if(s.f>0) outs.get(s.A).push([s,s.f]);
+    else if(s.f<0) outs.get(s.B).push([s,-s.f]);
+  }
+  for(const n of nodes){
+    const list=outs.get(n); if(!list.length) continue;
+    const tot=list.reduce((a,o)=>a+o[1],0);
+    const lam=Math.min(1, n.water/(tot*dt+1e-9));
+    for(const [s,q] of list){
+      const m=q*dt*lam;
+      if(s.f>0){ s.A.water-=m; s.B.water+=m; } else { s.B.water-=m; s.A.water+=m; }
+    }
+    if(lam<1) for(const [s] of list) s.f*=lam;
+  }
+  for(const n of nodes) if(n.water<0) n.water=0;
+}
+
+/* ---------- render (per tile, in tile units) ---------- */
+function draw(now){
+  ctx.fillStyle='#0b0f14'; ctx.fillRect(0,0,cw,ch);
+  const kx0=Math.floor(cam.x/MW)-1, kx1=Math.floor((cam.x+cw/zoom)/MW)+1;
+  const ky0=Math.floor(cam.y/MH)-1, ky1=Math.floor((cam.y+ch/zoom)/MH)+1;
+  for(let ky=ky0;ky<=ky1;ky++) for(let kx=kx0;kx<=kx1;kx++){
+    ctx.save();
+    ctx.translate((kx*MW-cam.x)*zoom, (ky*MH-cam.y)*zoom);
+    ctx.scale(zoom,zoom);
+    drawTile(now, ((kx+ky)&1)===0);
+    ctx.restore();
+  }
+}
+const strokeLine=p=>{ ctx.beginPath(); ctx.moveTo(p[0],p[1]); ctx.lineTo(p[2],p[3]); ctx.stroke(); };
+function drawTile(now, dark){
+  ctx.fillStyle=dark?'#10161f':'#111a26'; ctx.fillRect(0,0,MW,MH);   // checkerboard
+  ctx.strokeStyle='#263241'; ctx.lineWidth=1/zoom+0.4; ctx.strokeRect(0.5,0.5,MW-1,MH-1);
+  ctx.lineCap='round';
+  for(const s of segs){
+    const ps=piecesOf(s.A.x,s.A.y,s.B.x,s.B.y); if(!ps.length) continue;
+    const fa=Math.min(1,Math.abs(s.f)/FREF);
+    const hl=sel&&(s.A===sel||s.B===sel), hov=s===hoverS;
+    ctx.strokeStyle=hl?'#4a4433':hov?'#5d6b80':'#2a323d';
+    ctx.lineWidth=hov?2.4:1.4; ctx.setLineDash([]); ps.forEach(strokeLine);
+    if(fa>0.02){
+      ctx.strokeStyle=`rgba(63,182,255,${(0.25+0.55*fa).toFixed(3)})`;
+      ctx.lineWidth=1.5+2.5*fa; ps.forEach(strokeLine);
+    }
+    if(Math.abs(s.f)>0.04){
+      ctx.strokeStyle=`rgba(215,240,255,${(0.3+0.6*fa).toFixed(3)})`;
+      ctx.lineWidth=2; ctx.setLineDash([4,9]); ctx.lineDashOffset=-s.ph;
+      ps.forEach(strokeLine); ctx.setLineDash([]);
+      // midpoint arrowhead, pointing along flow
+      for(const p of ps){
+        const mx=(p[0]+p[2])/2, my=(p[1]+p[3])/2;
+        let ang=Math.atan2(p[3]-p[1], p[2]-p[0]); if(s.f<0) ang+=Math.PI;
+        ctx.save(); ctx.translate(mx,my); ctx.rotate(ang); ctx.fillStyle='#f59e0b';
+        ctx.beginPath(); ctx.moveTo(6,0); ctx.lineTo(-4,-4); ctx.lineTo(-4,4);
+        ctx.closePath(); ctx.fill(); ctx.restore();
+      }
+    }
+  }
+  for(const n of nodes){
+    const c=cap(n), fr=c>0?n.water/c:0;
+    ctx.beginPath(); ctx.arc(n.x,n.y,n.r,0,TAU);
+    ctx.fillStyle='#161c24'; ctx.fill();
+    if(n.water>0.01){
+      ctx.save(); ctx.clip();
+      ctx.fillStyle=n.water>c?'#ff8fa0':'#3d8bff'; ctx.globalAlpha=0.9;
+      ctx.fillRect(n.x-n.r-1, n.y+n.r-2*n.r*Math.min(1,fr), 2*n.r+2, 2*n.r*Math.min(1,fr));
+      ctx.restore(); ctx.globalAlpha=1;
+    }
+    ctx.beginPath(); ctx.arc(n.x,n.y,n.r,0,TAU);
+    ctx.strokeStyle=n.water>c?'#ff5d6e':'#8fa0b3'; ctx.lineWidth=1.2; ctx.stroke();
+    if(n===sel||n===hoverN){
+      ctx.beginPath(); ctx.arc(n.x,n.y,n.r+4,0,TAU);
+      ctx.strokeStyle=n===sel?'#ffc857':'#ffffff'; ctx.lineWidth=1.6; ctx.stroke();
+    }
+    const fl=now-n.flash;
+    if(fl>=0&&fl<600){ ctx.globalAlpha=1-fl/600;
+      ctx.beginPath(); ctx.arc(n.x,n.y,n.r+5,0,TAU);
+      ctx.strokeStyle='#fff'; ctx.lineWidth=1.6; ctx.stroke(); ctx.globalAlpha=1; }
+    if(zoom>=1.5){                                   // node id labels when zoomed in
+      ctx.font=(11/zoom).toFixed(1)+'px system-ui,sans-serif';
+      ctx.textAlign='center'; ctx.fillStyle='rgba(148,163,184,.85)';
+      ctx.fillText('#'+n.id, n.x, n.y-n.r-3/zoom);
+    }
+  }
+}
+
+/* ---------- compass / panel ---------- */
+const dirCv=document.getElementById('dir'), dirCtx=dirCv.getContext('2d');
+{ const d=window.devicePixelRatio||1;
+  dirCv.width=84*d; dirCv.height=84*d; dirCv.style.width='84px'; dirCv.style.height='84px';
+  dirCtx.setTransform(d,0,0,d,0,0); }
+const AR=['→','↘','↓','↙','←','↖','↑','↗'];
+function drawDir(){
+  const c=dirCtx, R=36, cx=42, cy=42;
+  c.clearRect(0,0,84,84);
+  c.strokeStyle='#2c3946'; c.lineWidth=1.5;
+  c.beginPath(); c.arc(cx,cy,R,0,TAU); c.stroke();
+  c.strokeStyle='#3a4756'; c.lineWidth=1;
+  for(let i=0;i<12;i++){ const a=i*TAU/12;
+    c.beginPath(); c.moveTo(cx+Math.cos(a)*(R-3),cy+Math.sin(a)*(R-3));
+    c.lineTo(cx+Math.cos(a)*R,cy+Math.sin(a)*R); c.stroke(); }
+  const ax=Math.cos(dir), ay=Math.sin(dir);
+  if(Math.sin(tilt)<0.05){ c.fillStyle='#ffc857'; c.beginPath(); c.arc(cx,cy,3,0,TAU); c.fill(); }
+  else {
+    const L=R*Math.sin(tilt);
+    c.strokeStyle='#ffc857'; c.lineWidth=2;
+    c.beginPath(); c.moveTo(cx,cy); c.lineTo(cx+ax*L,cy+ay*L); c.stroke();
+    const hx=cx+ax*L, hy=cy+ay*L, ha=Math.atan2(ay,ax);
+    c.beginPath(); c.moveTo(hx,hy); c.lineTo(hx-8*Math.cos(ha-0.4),hy-8*Math.sin(ha-0.4));
+    c.moveTo(hx,hy); c.lineTo(hx-8*Math.cos(ha+0.4),hy-8*Math.sin(ha+0.4)); c.stroke();
+  }
+  c.beginPath(); c.arc(cx+ax*(R-5),cy+ay*(R-5),4.5,0,TAU); c.fillStyle='#ffc857'; c.fill();
+}
+let dirDrag=false;
+function setDirFromEvent(e){
+  const r=dirCv.getBoundingClientRect();
+  const dx=e.clientX-r.left-42, dy=e.clientY-r.top-42;
+  if(Math.hypot(dx,dy)<5) return;
+  dir=Math.atan2(dy,dx);
+  dirDeg=((Math.round(dir*180/Math.PI))%360+360)%360;
+  drawDir(); updatePanel();
+}
+dirCv.addEventListener('mousedown',e=>{ dirDrag=true; setDirFromEvent(e); });
+addEventListener('mousemove',e=>{ if(dirDrag) setDirFromEvent(e); });
+addEventListener('mouseup',()=>dirDrag=false);
+
+const tiltEl=document.getElementById('tilt');
+tiltEl.addEventListener('input',()=>{
+  tiltDeg=+tiltEl.value; tilt=tiltDeg*Math.PI/180; drawDir(); updatePanel();
+});
+const npxEl=document.getElementById('npx');
+npxEl.addEventListener('change',()=>{
+  N=Math.min(60,Math.max(4,+npxEl.value||10)); npxEl.value=N;
+});
+const bRunEl=document.getElementById('bRun');
+bRunEl.addEventListener('click',()=>{ running=!running; bRunEl.textContent=running?'Pause':'Run'; });
+const medianCap=()=> nodes.length ? [...nodes].map(cap).sort((a,b)=>a-b)[nodes.length>>1]||18 : 18;
+document.getElementById('bWater').addEventListener('click',()=>{
+  if(!nodes.length) return;
+  const n=nodes[(Math.random()*nodes.length)|0];
+  n.water+=Math.max(15, medianCap()*1.25); n.flash=performance.now();
+});
+document.getElementById('bDrain').addEventListener('click',()=>nodes.forEach(n=>n.water=0));
+document.getElementById('bClear').addEventListener('click',()=>{ clearAll(); say('graph cleared'); });
+
+/* scenes (restored from GB) */
+document.getElementById('bRing').addEventListener('click',sceneRing);
+document.getElementById('bFan').addEventListener('click',sceneFan);
+document.getElementById('bDemo').addEventListener('click',sceneDemo);
+
+/* fill / empty selected node */
+document.getElementById('bFill').addEventListener('click',()=>{
+  if(!sel){ say('select a node first'); return; }
+  sel.water=cap(sel)*2.5; sel.flash=performance.now();
+});
+document.getElementById('bEmpty').addEventListener('click',()=>{
+  if(!sel){ say('select a node first'); return; }
+  sel.water=0;
+});
+
+/* save / load (localStorage) */
+const SKEY='watergraph-best-v1';
+document.getElementById('bSave').addEventListener('click',()=>{
+  const d={v:1, dir:dirDeg, tilt:tiltDeg, N, defR,
+    nodes:nodes.map(n=>({id:n.id, x:+n.x.toFixed(2), y:+n.y.toFixed(2),
+      r:+n.r.toFixed(2), w:+n.water.toFixed(3)})),
+    segs:segs.map(s=>[s.A.id,s.B.id])};
+  try{ localStorage.setItem(SKEY,JSON.stringify(d));
+    say('saved '+nodes.length+' nodes, '+segs.length+' segs'); }
+  catch(e){ say('storage unavailable'); }
+});
+document.getElementById('bLoad').addEventListener('click',()=>{
+  let d=null;
+  try{ d=JSON.parse(localStorage.getItem(SKEY)||'null'); }catch(e){}
+  if(!d||!Array.isArray(d.nodes)){ say('no save found'); return; }
+  clearAll();
+  dirDeg=d.dir||0; dir=dirDeg*Math.PI/180;
+  tiltDeg=(d.tilt!=null)?d.tilt:30; tilt=tiltDeg*Math.PI/180;
+  tiltEl.value=tiltDeg;
+  N=Math.min(60,Math.max(4,d.N||10)); npxEl.value=N;
+  defR=Math.min(20,Math.max(3,d.defR||6));
+  const map=new Map(); nid=0;
+  for(const p of d.nodes){
+    const n={id:p.id, x:p.x, y:p.y, r:p.r, water:p.w, p:0, flash:0};
+    nodes.push(n); map.set(p.id,n); if(p.id>=nid) nid=p.id+1;
+  }
+  for(const pair of d.segs){
+    const A=map.get(pair[0]), B=map.get(pair[1]);
+    if(A&&B&&A!==B && !segs.some(s=>samePair(s,{A,B}))) segs.push({A,B,f:0,ph:0});
+  }
+  drawDir(); updatePanel(); homeView();
+  say('loaded '+nodes.length+' nodes, '+segs.length+' segs');
+});
+
+/* rain + speed */
+const bRainEl=document.getElementById('bRain');
+bRainEl.addEventListener('click',()=>{
+  rainOn=!rainOn; rainAcc=0;
+  bRainEl.textContent=rainOn?'rain on':'rain off';
+  bRainEl.classList.toggle('on',rainOn);
+});
+document.getElementById('speed').addEventListener('change',e=>{
+  speed=parseFloat(e.target.value)||1;
+});
+
+/* physics sliders */
+const kcEl=document.getElementById('kcond'), tfEl=document.getElementById('tauf');
+kcEl.addEventListener('input',()=>{ KCond=+kcEl.value; updatePanel(); });
+tfEl.addEventListener('input',()=>{ TAUf=+tfEl.value; updatePanel(); });
+
+/* panel housekeeping: blur buttons after click (keeps space/del keys working),
+   collapse body on title click */
+document.getElementById('panel').addEventListener('click',e=>{
+  if(e.target.tagName==='BUTTON') e.target.blur();
+});
+document.getElementById('title').addEventListener('click',()=>{
+  const b=document.getElementById('pbody'), hid=b.style.display==='none';
+  b.style.display=hid?'':'none';
+  document.getElementById('tgl').textContent=hid?'▾':'▸';
+});
+
+function updatePanel(){
+  document.getElementById('dirv').textContent=AR[Math.round(dirDeg/45)%8]+' '+dirDeg+'°';
+  document.getElementById('tiltv').textContent=tiltDeg+'°  g='+Math.sin(tilt).toFixed(2);
+  document.getElementById('kcondv').textContent=KCond.toFixed(1);
+  document.getElementById('taufv').textContent=TAUf.toFixed(2)+' s';
+}
+const sizeEl=document.getElementById('sizeR'), statsEl=document.getElementById('stats');
+function updateLive(){
+  const n=hoverN||sel;
+  sizeEl.textContent=n
+    ? `node r=${n.r.toFixed(1)}  cap=${cap(n).toFixed(0)}`
+    : `default r=${defR.toFixed(1)} (new nodes)`;
+  statsEl.textContent=
+    `nodes ${nodes.length} · segs ${segs.length} · water ${nodes.reduce((s,q)=>s+q.water,0).toFixed(1)} u · zoom ${zoom.toFixed(2)}×`
+    +(rainOn?' · rain':'')
+    +(performance.now()<noteTill?' · '+note:'');
+  if(tip.style.display==='block'){
+    tip.textContent=hoverN?nodeInfo(hoverN):hoverS?segInfo(hoverS):'';
+    placeTip();
+  }
+}
+
+/* ---------- scenes ---------- */
+function clearAll(){ nodes=[]; segs=[]; sel=hoverN=hoverS=null; nid=0; }
+function setDirTilt(dDeg,tDeg){
+  dirDeg=dDeg; dir=dDeg*Math.PI/180;
+  tiltDeg=tDeg; tilt=tDeg*Math.PI/180;
+  tiltEl.value=tDeg; drawDir(); updatePanel();
+}
+function sceneRing(){  // vertical chain closed through the Y wrap: water circulates forever
+  clearAll(); defR=6; N=30; npxEl.value=30;
+  setDirTilt(90,45); homeView();
+  let prev=null;
+  for(let i=0;i<15;i++){
+    const n=makeNode(400,60+i*30,6);
+    if(prev) link(prev,n);
+    prev=n;
+  }
+  link(prev,nodes[0]);                 // last -> first across the bottom border
+  const s=nodes[0];
+  s.water=cap(s)*2; s.flash=performance.now();
+  say('ring: downhill loop closed through the wrap');
+}
+function sceneFan(){   // full central node; branches at 180/100/90/80 deg (from up)
+  clearAll(); defR=6; N=30; npxEl.value=30;
+  setDirTilt(90,60); homeView();
+  const c=makeNode(400,250,8);
+  c.water=cap(c); c.flash=performance.now();
+  for(const [aDeg,h] of [[180,70],[100,75],[90,90],[80,105]]){
+    const a=aDeg*Math.PI/180, dx=Math.sin(a), dy=-Math.cos(a);
+    let prev=c;
+    for(let k=0;k<3;k++){
+      const n=makeNode(c.x+dx*(h+30*k), c.y+dy*(h+30*k), 6);
+      link(prev,n); prev=n;
+    }
+  }
+  say('fan: one full node, branches seek their level');
+}
+function sceneDemo(){  // grid patch + ridge + crossing chain -> mesh junctions
+  clearAll(); seed(); homeView();
+  say('demo: mesh patch + ridge + crossings');
+}
+
+/* ---------- demo seed ---------- */
+function seed(){
+  const patch=[];
+  for(let y=0;y<4;y++){ const row=[];
+    for(let x=0;x<5;x++) row.push(makeNode(70+x*20, 70+y*20, 6));
+    patch.push(row); }
+  for(let y=0;y<4;y++) for(let x=0;x<5;x++){
+    if(x<4) link(patch[y][x],patch[y][x+1]);
+    if(y<3) link(patch[y][x],patch[y+1][x]);
+  }
+  let prev=null;
+  for(let i=0;i<16;i++){ const n=makeNode(140+i*34, 270+Math.sin(i*0.55)*60, 6);
+    if(prev) link(prev,n); prev=n; }
+  let p=nodes[nodes.length-8];
+  for(let i=0;i<7;i++){ const n=makeNode(p.x+26, p.y+30, 6); link(p,n); p=n; }
+  prev=null;
+  for(let i=0;i<9;i++){ const n=makeNode(210+i*42, 90+i*36, 6);
+    if(prev) link(prev,n); prev=n; }
+  normalize();
+  patch[0][0].water=cap(patch[0][0])*2.5; patch[0][0].flash=performance.now();
+  nodes[6].water=cap(nodes[6])*2; nodes[10].water=cap(nodes[10])*1.5;
+}
+
+/* ---------- main loop: fixed 60 Hz sim, render every rAF ---------- */
+let lastT=performance.now(), acc=0;
+function frame(t){
+  const dt=Math.min(0.05, Math.max(0.001,(t-lastT)/1000)); lastT=t;
+  if(running){
+    if(rainOn && nodes.length){        // ~2.5 drops/s of 2 u each onto random nodes
+      rainAcc+=dt*2.5;
+      while(rainAcc>=1){ rainAcc--; nodes[(Math.random()*nodes.length)|0].water+=2; }
+    }
+    acc+=dt*speed; if(acc>0.2) acc=0.2;
+    let k=0; while(acc>=1/60 && k++<12){ sim(1/60); acc-=1/60; }
+  }
+  draw(t); updateLive(); requestAnimationFrame(frame);
+}
+sceneRing(); drawDir(); updatePanel(); requestAnimationFrame(frame);
+</script>
+</body>
+</html>
