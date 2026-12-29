@@ -16,10 +16,10 @@ audit.
 - The final draw operation accepts an optional existing end-node hint. Normal
   spacing, intersection splitting, subdivision, wrapping, and relaxation stay
   in their current owners.
-- Each stroke has a numeric id. Segments created during it carry that id;
-  subdivision propagates it. A completed stroke whose two endpoint nodes were
-  both pre-existing marks that id as the active visual connection. A new stroke
-  clears the active mark.
+- Each stroke has a numeric id. Nodes and segments created during it carry that
+  id; subdivision propagates it. A completed stroke whose two endpoint nodes
+  were both pre-existing marks that id as the active visual connection. A new
+  stroke clears the active mark.
 - The renderer draws a constant-colour halo and a wider connection stroke for
   marked segments in both solvers. Pipe mode also widens its rendered band.
   This is render-only metadata: no physics field, save-format change, or
@@ -36,10 +36,7 @@ performs 40 bisections per segment per step; it is not the faster general-purpos
 solver.
 
 `experiments/bench.js` measures equal graphs in both modes and writes fixed-key,
-fixed-unit metrics. The initial 2000-step runs on 5x4, 20x15, and 40x30 grids
-were 0.0233/2.2122 ms, 0.0927/28.4713 ms, and 0.3757/109.8295 ms per step for
-node/segment respectively. These are local measurements, not a guarantee for
-other graphs.
+fixed-unit metrics for the solver decision.
 
 ## Audit fixes and optimisations
 
