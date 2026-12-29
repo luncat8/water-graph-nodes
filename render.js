@@ -71,9 +71,36 @@ function segColor(rate) {
 	if (b === 0) return FLOW_IDLE;
 	return (rate > 0 ? FLOW_POS : FLOW_NEG)[b - 1];
 }
+function strokeLine(x1, y1, x2, y2, color, width) {
+	ctx.strokeStyle = color;
+	ctx.lineWidth = width;
+	ctx.beginPath();
+	ctx.moveTo(x1, y1);
+	ctx.lineTo(x2, y2);
+	ctx.stroke();
+}
+// the wet span is where the free surface lies above the bottom; the band is full width there
+function drawPipe(s, x1, y1, x2, y2) {
+	ctx.lineCap = "butt";
+	strokeLine(x1, y1, x2, y2, "#1b2a40", s.w);
+	if (!(s.water > 0)) return;
+	const drop = dropOf(s);
+	let lo = 0, hi = 1;
+	if (Math.abs(drop) > 1e-9) {
+		const tb = -s.h / drop;
+		if (drop > 0) lo = clamp(tb, 0, 1);
+		else hi = clamp(tb, 0, 1);
+	} else if (s.h <= 0) return;
+	if (!(hi > lo)) return;
+	const ax = x1 + (x2 - x1) * lo, ay = y1 + (y2 - y1) * lo;
+	const bx = x1 + (x2 - x1) * hi, by = y1 + (y2 - y1) * hi;
+	strokeLine(ax, ay, bx, by, "#3f8fd8", s.w - 2);
+}
 function draw() {
 	if (!ctx) return;
 	validateSel();
+	refreshDrawRadii();
+	if (CFG.segMode) for (let i = 0; i < GR.segs.length; i++) segSolveH(GR.segs[i]);
 	updatePhi();
 	ctx.setTransform(VIEW.dpr, 0, 0, VIEW.dpr, 0, 0);
 	ctx.fillStyle = "#0b1220";
@@ -108,23 +135,10 @@ function draw() {
 				worldToScreen(ax + s.dx, ay + s.dy, _w2s);
 				const sx2 = _w2s.x, sy2 = _w2s.y;
 				if ((sx1 < -60 && sx2 < -60) || (sx1 > VIEW.cw + 60 && sx2 > VIEW.cw + 60) || (sy1 < -60 && sy2 < -60) || (sy1 > VIEW.ch + 60 && sy2 > VIEW.ch + 60)) continue;
-				ctx.strokeStyle = segColor(s.actRate);
-				ctx.beginPath();
-				ctx.moveTo(sx1, sy1);
-				ctx.lineTo(sx2, sy2);
-				ctx.stroke();
-				if (typeof SEL !== "undefined" && SEL.seg === s) {
-					ctx.strokeStyle = "#ffd75c";
-					ctx.lineWidth = 5;
-					ctx.stroke();
-					ctx.lineWidth = 2;
-				}
-				if (typeof HOV !== "undefined" && HOV.seg === s) {
-					ctx.strokeStyle = "#ffffff";
-					ctx.lineWidth = 4;
-					ctx.stroke();
-					ctx.lineWidth = 2;
-				}
+				if (CFG.segMode) drawPipe(s, sx1, sy1, sx2, sy2);
+				else strokeLine(sx1, sy1, sx2, sy2, segColor(s.actRate), 2);
+				if (typeof SEL !== "undefined" && SEL.seg === s) strokeLine(sx1, sy1, sx2, sy2, "#ffd75c", 5);
+				if (typeof HOV !== "undefined" && HOV.seg === s) strokeLine(sx1, sy1, sx2, sy2, "#ffffff", 4);
 				if (Math.abs(s.actRate) > 1e-7) {
 					let ang = Math.atan2(sy2 - sy1, sx2 - sx1);
 					if (s.actRate < 0) ang += Math.PI;
@@ -157,48 +171,50 @@ function draw() {
 			}
 			for (let i = 0; i < GR.nodes.length; i++) {
 				const n = GR.nodes[i];
+				const R = nodeDrawR(n);
 				worldToScreen(n.x + tx, n.y + ty, _w2s);
 				const sx = _w2s.x, sy = _w2s.y;
-				if (sx < -n.r - 40 || sx > VIEW.cw + n.r + 40 || sy < -n.r - 40 || sy > VIEW.ch + n.r + 40) continue;
+				if (sx < -R - 40 || sx > VIEW.cw + R + 40 || sy < -R - 40 || sy > VIEW.ch + R + 40) continue;
 				ctx.beginPath();
-				ctx.arc(sx, sy, n.r, 0, 6.2832);
+				ctx.arc(sx, sy, R, 0, 6.2832);
 				ctx.fillStyle = "rgba(10,18,32,0.92)";
 				ctx.fill();
 				ctx.strokeStyle = "#9fb6d9";
 				ctx.lineWidth = 1.5;
 				ctx.stroke();
+				const st = nodeStorage(n);
 				// surface offset (0.5-fill)*diameter along visual down: empty sits at the bottom edge, full floods the circle
-				if (n.water > 0) {
-					const surface = (0.5 - n.water / n.cap) * 2 * n.r;
+				if (!CFG.segMode && n.water > 0) {
+					const surface = (0.5 - n.water / n.cap) * 2 * R;
 					ctx.save();
 					ctx.beginPath();
-					ctx.arc(sx, sy, n.r, 0, 6.2832);
+					ctx.arc(sx, sy, R, 0, 6.2832);
 					ctx.clip();
 					ctx.translate(sx, sy);
 					ctx.rotate(downAngle);
 					ctx.fillStyle = "rgba(64,160,255,0.85)";
-					ctx.fillRect(-n.r, surface, 2 * n.r, n.r - surface);
+					ctx.fillRect(-R, surface, 2 * R, R - surface);
 					ctx.strokeStyle = "#bfe6ff";
 					ctx.lineWidth = 1.5;
 					ctx.beginPath();
-					ctx.moveTo(-n.r, surface);
-					ctx.lineTo(n.r, surface);
+					ctx.moveTo(-R, surface);
+					ctx.lineTo(R, surface);
 					ctx.stroke();
 					ctx.restore();
 				}
 				if (typeof SEL !== "undefined" && SEL.node === n) {
 					ctx.beginPath();
-					ctx.arc(sx, sy, n.r + 5, 0, 6.2832);
+					ctx.arc(sx, sy, R + 5, 0, 6.2832);
 					ctx.strokeStyle = "#ffd75c";
 					ctx.lineWidth = 2;
 					ctx.stroke();
 					ctx.fillStyle = "#ffe9a8";
 					ctx.font = "11px system-ui, sans-serif";
 					ctx.textAlign = "center";
-					ctx.fillText(Math.round(n.water) + "/" + Math.round(n.cap), sx, sy - n.r - 10);
+					ctx.fillText(Math.round(st.water) + "/" + Math.round(st.cap), sx, sy - R - 10);
 				} else if (typeof HOV !== "undefined" && HOV.node === n) {
 					ctx.beginPath();
-					ctx.arc(sx, sy, n.r + 3, 0, 6.2832);
+					ctx.arc(sx, sy, R + 3, 0, 6.2832);
 					ctx.strokeStyle = "#ffffff";
 					ctx.lineWidth = 1.5;
 					ctx.stroke();

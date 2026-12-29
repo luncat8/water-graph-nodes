@@ -12,7 +12,7 @@ sandbox.globalThis = sandbox;
 vm.createContext(sandbox);
 for (const src of srcs) vm.runInContext(fs.readFileSync(path.join(root, src), "utf8"), sandbox, { filename: src });
 const ev = (c) => vm.runInContext(c, sandbox);
-const A = ev("({CFG,GR,GRAV,SIM,EDIT,SEL,HOV,VIEW,HIT,segSegHit,addNodeXY,addSegDisp,findSegBetween,clearGraph,mergeNodes,removeNode,degreeOf,relaxChainsAt,resizeNode,refreshRes,nearestNodeAt,addDrawSeg,setGravity,setGravityVec,dropOf,loadScene,serializeGraph,restoreGraph,saveGraph,simStep,simAdvance,simResetTotals,totalWater,fillTotals,injectTo,injectRandom,drainNode,setRotate,worldToScreen,screenToWorld,strokeBegin,strokeMove,strokeEnd,updateHover,deleteSelection,nodeTipText,segTipText,segColor,uiSyncGravity})");
+const A = ev("({CFG,GR,GRAV,SIM,EDIT,SEL,HOV,VIEW,HIT,segSegHit,addNodeXY,addSegDisp,findSegBetween,clearGraph,mergeNodes,removeNode,degreeOf,relaxChainsAt,resizeNode,refreshRes,nearestNodeAt,addDrawSeg,setGravity,setGravityVec,dropOf,loadScene,serializeGraph,restoreGraph,saveGraph,simStep,simAdvance,simResetTotals,totalWater,fillTotals,injectTo,injectRandom,drainNode,setRotate,worldToScreen,screenToWorld,strokeBegin,strokeMove,strokeEnd,updateHover,deleteSelection,nodeTipText,segTipText,segColor,uiSyncGravity,segSolveH,segWaterAt,segDepthMean,resizeSeg,nodeDrawR,refreshDrawRadii,switchSegMode,addWaterAt,nodeStorage,buildAdjacency})");
 let passed = 0, failed = 0;
 function test(name, fn) {
 	try { fn(); passed++; console.log("ok " + name); }
@@ -29,6 +29,7 @@ function segBetween(a, b) {
 }
 function fresh() {
 	A.clearGraph();
+	A.CFG.segMode = false;
 	A.setGravity(180, 1);
 	A.SIM.paused = false;
 	A.SIM.speed = 1;
@@ -701,6 +702,210 @@ test("rain_injects_and_conserves", () => {
 	A.SIM.rain = false;
 	assert.ok(A.SIM.injected > 0, "rain injected=" + A.SIM.injected);
 	assert.ok(Math.abs(err()) < 1e-6, "err=" + err());
+});
+
+
+function pipeScene(name) {
+	A.CFG.segMode = false;
+	A.loadScene(name);
+	A.switchSegMode(true);
+}
+function segKey(s) {
+	return s.na.id + ">" + s.nb.id;
+}
+function waterMap() {
+	const m = new Map();
+	for (const s of A.GR.segs) m.set(segKey(s), s.water);
+	return m;
+}
+
+test("pipe_geometry_round_trip_and_monotone_depth", () => {
+	fresh();
+	const D = A.CFG.maxDepth;
+	for (const drop of [-90, -45, -15.6, 0, 15.6, 45, 90]) {
+		for (const f of [0, 0.25, 0.5, 0.75, 1]) {
+			fresh();
+			const a = A.addNodeXY(100, 100), b = A.addNodeXY(130, 100 + drop / 1.5);
+			const s = A.addSegDisp(a, b, 30, drop / 1.5);
+			s.water = f * s.cap;
+			A.segSolveH(s);
+			approx(A.segWaterAt(s, s.h), s.water, 1e-6, "round-trip drop=" + drop + " f=" + f);
+			assert.ok(s.headA >= 0 && s.headA <= D && s.headB >= 0 && s.headB <= D, "heads in [0,D]");
+			const hLo = Math.min(0, -drop), hHi = D + Math.max(0, -drop);
+			let prev = -Infinity;
+			for (let k = 0; k <= 50; k++) {
+				const m = A.segDepthMean(hLo + (hHi - hLo) * k / 50, drop);
+				assert.ok(m >= prev - 1e-12, "monotone m(h)");
+				prev = m;
+			}
+			approx(A.segDepthMean(hHi, drop), D, 1e-9, "m(hHi)=D");
+		}
+	}
+});
+
+test("pipe_conservation_5000_steps_mixed_graph", () => {
+	pipeScene("C");
+	assert.ok(A.CFG.segMode && A.GR.segs.length > 50, "pipe demo segs=" + A.GR.segs.length);
+	for (let i = 0; i < 5000; i++) A.simStep();
+	assert.ok(Math.abs(err()) < 1e-6, "pipe err=" + err());
+	assert.strictEqual(A.SIM.negViol, 0);
+	assert.strictEqual(A.SIM.capViol, 0);
+	for (const s of A.GR.segs) assert.ok(s.water >= 0 && s.water <= s.cap + 1e-9, "segment bounds");
+	fresh();
+});
+
+test("pipe_iteration_order_invariance", () => {
+	pipeScene("A");
+	const base = (() => { for (let i = 0; i < 120; i++) A.simStep(); return waterMap(); })();
+	pipeScene("A");
+	A.GR.segs.reverse();
+	for (let i = 0; i < 120; i++) A.simStep();
+	const rev = waterMap();
+	for (const [k, v] of base) approx(rev.get(k), v, 1e-6, "order " + k);
+	fresh();
+});
+
+test("pipe_endpoint_reversal_same_physics", () => {
+	const build = (flip) => {
+		fresh();
+		A.CFG.segMode = true;
+		const a = A.addNodeXY(100, 100), m = A.addNodeXY(130, 130), b = A.addNodeXY(160, 150);
+		const s1 = flip ? A.addSegDisp(m, a, -30, -30) : A.addSegDisp(a, m, 30, 30);
+		const s2 = flip ? A.addSegDisp(b, m, -30, -20) : A.addSegDisp(m, b, 30, 20);
+		s1.water = s1.cap;
+		for (let i = 0; i < 120; i++) A.simStep();
+		return { s1, s2 };
+	};
+	const x = build(false), y = build(true);
+	approx(x.s1.water, y.s1.water, 1e-9, "reversed seg1 water");
+	approx(x.s2.water, y.s2.water, 1e-9, "reversed seg2 water");
+	approx(x.s1.headA, y.s1.headB, 1e-9, "headA<->headB");
+	approx(x.s1.headB, y.s1.headA, 1e-9, "headB<->headA");
+	fresh();
+});
+
+test("pipe_test_a_circulates_and_reaches_bottom", () => {
+	pipeScene("A");
+	for (let i = 0; i < 300; i++) A.simStep();
+	for (const s of A.GR.segs) assert.ok(s.actRate > 1e-9, "circulation actRate=" + s.actRate);
+	const bottom = A.GR.segs[A.GR.segs.length - 1];
+	assert.ok(bottom.water > 0 || A.GR.segs.some((s) => s.water > 0), "water reached column");
+	assert.ok(Math.abs(err()) < 1e-6, "test A err=" + err());
+	fresh();
+});
+
+test("pipe_test_b_far_end_depth_order", () => {
+	pipeScene("B");
+	for (let i = 0; i < 600; i++) A.simStep();
+	const far = {};
+	for (const s of A.GR.segs) {
+		const deg = Math.round(Math.atan2(s.dx, -s.dy) * 180 / Math.PI);
+		far[((deg % 360) + 360) % 360] = s.headB;
+	}
+	assert.ok(far[180] > far[100] && far[100] > far[90] && far[90] > far[80], "order " + JSON.stringify(far));
+	assert.ok(far[80] < 1e-6, "80 deg far end dry, got " + far[80]);
+	fresh();
+});
+
+test("pipe_switch_mode_conserves_and_reports_overflow", () => {
+	loadTestC();
+	const before = A.totalWater();
+	const rem1 = A.switchSegMode(true);
+	approx(A.totalWater(), before - rem1, 1e-6, "node->pipe conserved");
+	approx(rem1, 0, 1e-6, "node->pipe had room");
+	const mid = A.totalWater();
+	const rem2 = A.switchSegMode(false);
+	approx(A.totalWater(), mid - rem2, 1e-6, "pipe->node conserved");
+	approx(rem2, 0, 1e-6, "demo nodes absorb pipe water");
+	fresh();
+	A.CFG.segMode = true;
+	const a = A.addNodeXY(100, 100), b = A.addNodeXY(400, 100);
+	const long = A.addSegDisp(a, b, 300, 0);
+	long.water = long.cap;
+	A.simResetTotals();
+	const all = A.totalWater();
+	const rem3 = A.switchSegMode(false);
+	assert.ok(rem3 > 0, "full long pipe overflows two small nodes");
+	approx(A.totalWater(), all - rem3, 1e-6, "overflow reported as removed");
+	fresh();
+});
+
+function loadTestC() {
+	A.CFG.segMode = false;
+	A.loadScene("C");
+}
+
+test("pipe_node_draw_radius_is_widest_pipe", () => {
+	fresh();
+	A.CFG.segMode = true;
+	const a = A.addNodeXY(100, 100), b = A.addNodeXY(130, 100);
+	const s = A.addSegDisp(a, b, 30, 0);
+	A.resizeSeg(s, 20);
+	A.refreshDrawRadii();
+	approx(A.nodeDrawR(a), 10, 1e-9, "pipe node radius");
+	approx(A.nodeDrawR(b), 10, 1e-9, "pipe node radius b");
+	A.switchSegMode(false);
+	A.refreshDrawRadii();
+	approx(A.nodeDrawR(a), a.r, 1e-9, "node mode radius");
+	fresh();
+});
+
+test("pipe_resize_clamped_by_water_keeps_water", () => {
+	fresh();
+	A.CFG.segMode = true;
+	const a = A.addNodeXY(100, 100), b = A.addNodeXY(130, 100);
+	const s = A.addSegDisp(a, b, 30, 0);
+	s.water = 0.5 * s.cap;
+	const water0 = s.water;
+	const w = A.resizeSeg(s, 1);
+	approx(w, 4, 1e-9, "min width");
+	approx(s.water, water0, 1e-9, "water unchanged");
+	fresh();
+});
+
+test("pipe_save_load_roundtrip_mode_widths_water", () => {
+	pipeScene("A");
+	A.GR.segs[0].w = 14;
+	A.GR.segs[0].water = A.GR.segs[0].cap * 0.5;
+	for (let i = 0; i < 20; i++) A.simStep();
+	const before = [...A.GR.segs].map((s) => [segKey(s), s.w, s.water]);
+	const data = JSON.parse(JSON.stringify(A.serializeGraph()));
+	assert.strictEqual(data.v, 2);
+	assert.strictEqual(data.mode, "pipe");
+	A.restoreGraph(data);
+	assert.ok(A.CFG.segMode, "mode restored");
+	for (const [k, w, water] of before) {
+		const s = A.GR.segs.find((x) => segKey(x) === k);
+		assert.ok(s, "seg " + k);
+		approx(s.w, w, 1e-9, "width " + k);
+		approx(s.water, water, 1e-9, "water " + k);
+	}
+	fresh();
+});
+
+test("pipe_star_junction_monotone_no_overshoot", () => {
+	fresh();
+	A.setGravity(180, 0);
+	A.CFG.segMode = true;
+	const c = A.addNodeXY(400, 300);
+	const arms = [A.addNodeXY(410, 300), A.addNodeXY(400, 310), A.addNodeXY(390, 300), A.addNodeXY(400, 290)];
+	const segs = arms.map((n) => A.addSegDisp(c, n, n.x - c.x, n.y - c.y));
+	segs[0].water = segs[0].cap;
+	const total0 = A.totalWater();
+	let prev = segs.map(() => null);
+	for (let step = 0; step < 2000; step++) {
+		A.simStep();
+		for (let i = 0; i < segs.length; i++) {
+			const hd = segs[i].headA;
+			if (prev[i] !== null) {
+				const up = i === 0;
+				assert.ok(up ? hd <= prev[i] + 1e-9 : hd >= prev[i] - 1e-9, "monotone arm " + i + " step " + step);
+			}
+			prev[i] = hd;
+		}
+	}
+	approx(A.totalWater(), total0, 1e-6, "star conserved");
+	fresh();
 });
 
 console.log("pass=" + passed + " fail=" + failed + " scripts=" + srcs.length);

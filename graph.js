@@ -25,6 +25,7 @@ function addNodeXY(x, y, r) {
 		x: wrapCoord(x, CFG.W),
 		y: wrapCoord(y, CFG.H),
 		r: r === undefined ? CFG.nodeR : r,
+		drawR: r === undefined ? CFG.nodeR : r,
 		area: 0, cap: 0, water: 0,
 		outTot: 0, inTot: 0, outScale: 1, inScale: 1, nextWater: 0
 	};
@@ -36,6 +37,7 @@ function addNodeXY(x, y, r) {
 function segLenRes(seg) {
 	seg.len = Math.hypot(seg.dx, seg.dy);
 	seg.res = CFG.baseRes * seg.len;
+	seg.cap = seg.w * seg.len * CFG.maxDepth;
 }
 function refreshRes() {
 	for (let i = 0; i < GR.segs.length; i++) segLenRes(GR.segs[i]);
@@ -63,6 +65,8 @@ function addSegDisp(na, nb, dx, dy) {
 		a: na.id, b: nb.id, na: na, nb: nb,
 		dx: dx, dy: dy, len: 0, res: 0,
 		drop: 0, pot: 0, propRate: 0, propVol: 0, accVol: 0, actRate: 0,
+		w: CFG.segW, water: 0, cap: 0, h: 0, headA: 0, headB: 0, qA: 0, qB: 0,
+		ouTot: 0, inTot: 0, outScale: 1, inScale: 1, dW: 0,
 		pPos: ((GR.nextSegId * 0.6180339) % 1)
 	};
 	segLenRes(seg);
@@ -78,6 +82,7 @@ function findSegBetween(a, b) {
 	return null;
 }
 function removeSeg(seg) {
+	if (typeof drainNode === "function") drainNode(seg);
 	const i = GR.segs.indexOf(seg);
 	if (i >= 0) GR.segs.splice(i, 1);
 	GR.segById.delete(seg.id);
@@ -100,6 +105,96 @@ function resizeNode(node, r) {
 	deriveNode(node);
 	return node.r;
 }
+function takeWater(seg) {
+	const v = seg.water;
+	seg.water = 0;
+	return v;
+}
+// returns the part that did not fit; callers count it as removed
+function giveWater(seg, amt) {
+	if (!(amt > 0)) return 0;
+	const room = seg.cap - seg.water;
+	const add = amt < room ? amt : room;
+	if (!(add > 0)) return amt;
+	seg.water += add;
+	return amt - add;
+}
+function adoptSegWater(seg, w, amt) {
+	seg.w = w;
+	segLenRes(seg);
+	SIM.removed += giveWater(seg, amt);
+}
+function resizeSeg(seg, w) {
+	if (!seg || !isFinite(w)) return seg ? seg.w : 0;
+	const minW = Math.max(2, seg.water / (seg.len * CFG.maxDepth));
+	seg.w = clamp(w, minW, 40);
+	segLenRes(seg);
+	refreshDrawRadii();
+	return seg.w;
+}
+function refreshDrawRadii() {
+	for (let i = 0; i < GR.nodes.length; i++) GR.nodes[i].drawR = GR.nodes[i].r;
+	if (!CFG.segMode) return;
+	for (let i = 0; i < GR.segs.length; i++) {
+		const s = GR.segs[i], h = s.w * 0.5;
+		if (h > s.na.drawR) s.na.drawR = h;
+		if (h > s.nb.drawR) s.nb.drawR = h;
+	}
+}
+function nodeDrawR(n) {
+	return CFG.segMode ? n.drawR : n.r;
+}
+const _nst = { water: 0, cap: 0 };
+// pipe mode keeps node water at 0; a junction's storage is the sum of its pipes
+function nodeStorage(n) {
+	if (!CFG.segMode) {
+		_nst.water = n.water;
+		_nst.cap = n.cap;
+		return _nst;
+	}
+	let w = 0, c = 0;
+	for (let i = 0; i < GR.segs.length; i++) {
+		const s = GR.segs[i];
+		if (s.na === n || s.nb === n) { w += s.water; c += s.cap; }
+	}
+	_nst.water = w;
+	_nst.cap = c;
+	return _nst;
+}
+// mean depth over the channel: integral of clamp(h + drop*t, 0, D) over t in [0,1]
+function trapDepth(h, drop, p, q) {
+	const D = CFG.maxDepth;
+	const a = clamp(h + drop * p, 0, D), b = clamp(h + drop * q, 0, D);
+	return (q - p) * (a + b) * 0.5;
+}
+function segDepthMean(h, drop) {
+	const D = CFG.maxDepth;
+	if (!(Math.abs(drop) > 1e-12)) return clamp(h, 0, D);
+	const t0 = clamp(-h / drop, 0, 1), t1 = clamp((D - h) / drop, 0, 1);
+	const lo = Math.min(t0, t1), hi = Math.max(t0, t1);
+	return trapDepth(h, drop, 0, lo) + trapDepth(h, drop, lo, hi) + trapDepth(h, drop, hi, 1);
+}
+function segWaterAt(seg, h) {
+	return seg.w * seg.len * segDepthMean(h, dropOf(seg));
+}
+// bisection on the monotone volume curve; 40 halvings keep the round-trip within 1e-6
+function segSolveH(seg) {
+	const drop = dropOf(seg);
+	const D = CFG.maxDepth;
+	const hLo = Math.min(0, -drop), hHi = D + Math.max(0, -drop);
+	const area = seg.w * seg.len;
+	const target = area > 0 ? seg.water / area : 0;
+	let lo = hLo, hi = hHi;
+	for (let k = 0; k < 40; k++) {
+		const mid = (lo + hi) * 0.5;
+		if (segDepthMean(mid, drop) < target) lo = mid;
+		else hi = mid;
+	}
+	seg.h = (lo + hi) * 0.5;
+	seg.headA = clamp(seg.h, 0, D);
+	seg.headB = clamp(seg.h + drop, 0, D);
+	return seg.h;
+}
 function nearestNodeAt(x, y, tol) {
 	let best = null;
 	let bd = tol * tol;
@@ -121,7 +216,7 @@ function hitNodeAt(x, y, pad) {
 		nearXY(_nnP, n.x, n.y, x, y);
 		const ex = _nnP.x - x, ey = _nnP.y - y;
 		const dist = Math.hypot(ex, ey);
-		const score = dist - n.r;
+		const score = dist - nodeDrawR(n);
 		if (score <= pad && score < bestScore) {
 			bestScore = score;
 			HITNODE.node = n;
@@ -159,6 +254,7 @@ function subdivideSeg(seg) {
 	const na = seg.na, nb = seg.nb, dx = seg.dx, dy = seg.dy;
 	const pieces = Math.max(2, Math.round(seg.len / CFG.L));
 	const ax = na.x, ay = na.y;
+	const w = seg.w, water = takeWater(seg);
 	removeSeg(seg);
 	let prev = na;
 	let last = null;
@@ -169,6 +265,7 @@ function subdivideSeg(seg) {
 			node = nearestNodeAt(px, py, CFG.coincident) || addNodeXY(px, py, CFG.nodeR);
 		}
 		last = addSegDisp(prev, node, dx / pieces, dy / pieces);
+		if (last) adoptSegWater(last, w, water / pieces);
 		prev = node;
 	}
 	return last;
@@ -289,9 +386,13 @@ function splitSegAt(seg, x, y) {
 	const na = seg.na, nb = seg.nb;
 	const d1x = x - ax, d1y = y - ay, d2x = bx - x, d2y = by - y;
 	const mid = addNodeXY(x, y, CFG.nodeR);
+	const w = seg.w, water = takeWater(seg), len = seg.len;
 	removeSeg(seg);
 	const s1 = addSegDisp(na, mid, d1x, d1y);
 	const s2 = addSegDisp(mid, nb, d2x, d2y);
+	const l1 = s1 ? s1.len : 0, l2 = s2 ? s2.len : 0;
+	if (s1) adoptSegWater(s1, w, water * l1 / (l1 + l2));
+	if (s2) adoptSegWater(s2, w, water * l2 / (l1 + l2));
 	if (s1) subdivideSeg(s1);
 	if (s2) subdivideSeg(s2);
 	relaxChainsAt(mid);
@@ -325,7 +426,11 @@ function mergeNodes(keep, drop) {
 		const s = inc[i];
 		if (!GR.segById.has(s.id)) continue;
 		if (s.na === s.nb) { removeSeg(s); continue; }
-		if (dupOf(s)) removeSeg(s);
+		const d = dupOf(s);
+		if (d) {
+			SIM.removed += giveWater(d, takeWater(s));
+			removeSeg(s);
+		}
 	}
 	const idx = GR.nodes.indexOf(drop);
 	if (idx >= 0) GR.nodes.splice(idx, 1);

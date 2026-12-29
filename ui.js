@@ -5,7 +5,7 @@ let elSlope = null, elRes = null, elSpacing = null;
 let elInjAmt = null, elInjMin = null, elInjMax = null, elChkRange = null, elInject = null, elInjMsg = null;
 let elGrav = null, elGravCtx = null, elGravVal = null;
 let elChkRotate = null, elChkAdaptive = null, elChkDiag = null, elDiag = null, elTip = null, elChkRain = null;
-let elFill = null, elEmpty = null, elSave = null, elLoad = null;
+let elFill = null, elEmpty = null, elSave = null, elLoad = null, elChkSeg = null;
 function fmt(v, d) {
 	return v.toFixed(d === undefined ? 1 : d);
 }
@@ -44,12 +44,23 @@ function uiSyncGravity() {
 	if (typeof document === "undefined") return;
 	drawGravity();
 }
+function uiSyncMode() {
+	if (elChkSeg) elChkSeg.checked = CFG.segMode;
+}
+function selectedUnit() {
+	if (CFG.segMode) return typeof SEL !== "undefined" && SEL.seg && GR.segById.has(SEL.seg.id) ? SEL.seg : null;
+	return typeof SEL !== "undefined" && SEL.node && GR.nodeById.has(SEL.node.id) ? SEL.node : null;
+}
+function unitName() {
+	return CFG.segMode ? "segment" : "node";
+}
 function nodeTipText(node, copyX, copyY) {
 	const depth = node.water / node.area;
-	const elev = -GRAV.s * CFG.slopeK * ((copyX - CFG.W * 0.5) * GRAV.dx + (copyY - CFG.H * 0.5) * GRAV.dy);
+	const elev = elevAt(copyX, copyY);
+	const st = nodeStorage(node);
 	return "node #" + node.id +
-		"\nvolume=" + fmt(node.water, 0) + " capacity=" + fmt(node.cap, 0) +
-		"\nfill=" + fmt(node.water / node.cap * 100, 1) + "% area=" + fmt(node.area, 1) +
+		"\nvolume=" + fmt(st.water, 0) + " capacity=" + fmt(st.cap, 0) +
+		"\nfill=" + fmt(st.cap > 0 ? st.water / st.cap * 100 : 0, 1) + "% area=" + fmt(node.area, 1) +
 		"\ndepth=" + fmt(depth) + " terrain=" + fmt(elev) +
 		"\nsurface=" + fmt(elev + depth);
 }
@@ -60,7 +71,12 @@ function segTipText(seg) {
 	return "segment #" + seg.id + " " + seg.na.id + "->" + seg.nb.id + " " + dir +
 		"\nlength=" + fmt(seg.len) + " resistance=" + seg.res.toExponential(2) +
 		"\ndrop=" + fmt(drop) + " depthDiff=" + fmt(seg.na.water / seg.na.area - seg.nb.water / seg.nb.area) + " potential=" + fmt(pot) +
-		"\nproposed=" + fmt(pot / seg.res, 0) + "/s actual=" + fmt(seg.actRate, 0) + "/s";
+		"\nproposed=" + fmt(pot / seg.res, 0) + "/s actual=" + fmt(seg.actRate, 0) + "/s" + (CFG.segMode ? pipeTipLines(seg) : "");
+}
+function pipeTipLines(seg) {
+	return "\nwidth=" + fmt(seg.w) + " volume=" + fmt(seg.water, 0) + " capacity=" + fmt(seg.cap, 0) +
+		"\nfill=" + fmt(seg.cap > 0 ? seg.water / seg.cap * 100 : 0, 1) + "% level=" + fmt(seg.len > 0 ? seg.water / (seg.w * seg.len) : 0) +
+		"\nheadA=" + fmt(seg.headA) + " headB=" + fmt(seg.headB) + " qA=" + fmt(seg.qA, 0) + " qB=" + fmt(seg.qB, 0);
 }
 function uiHideTip() {
 	if (elTip) elTip.hidden = true;
@@ -93,8 +109,10 @@ function refreshDiag() {
 		"conservationErr=" + TOT.err.toExponential(2),
 		"violations cap=" + SIM.capViol + " neg=" + SIM.negViol
 	];
+	lines.push("mode=" + (CFG.segMode ? "pipes" : "nodes"));
 	if (typeof SEL !== "undefined" && SEL.node && GR.nodeById.has(SEL.node.id)) {
-		lines.push("selected node #" + SEL.node.id + " fill=" + fmt(SEL.node.water / SEL.node.cap * 100, 1) + "% " + fmt(SEL.node.water, 0) + "/" + fmt(SEL.node.cap, 0));
+		const st = nodeStorage(SEL.node);
+		lines.push("selected node #" + SEL.node.id + " fill=" + fmt(st.cap > 0 ? st.water / st.cap * 100 : 0, 1) + "% " + fmt(st.water, 0) + "/" + fmt(st.cap, 0));
 	} else if (typeof SEL !== "undefined" && SEL.seg && GR.segById.has(SEL.seg.id)) {
 		lines.push("selected segment #" + SEL.seg.id + " actual=" + fmt(SEL.seg.actRate, 0) + "/s");
 	}
@@ -128,6 +146,7 @@ function initUi() {
 	elSave = $("btnSave");
 	elLoad = $("btnLoad");
 	elChkRain = $("chkRain");
+	elChkSeg = $("chkSegMode");
 	elPause.onclick = () => { SIM.paused = !SIM.paused; uiSyncPause(); };
 	elReset.onclick = () => loadScene(elScene.value);
 	elSpeed.onchange = () => { SIM.speed = parseFloat(elSpeed.value) || 1; };
@@ -152,15 +171,15 @@ function initUi() {
 		refreshDiag();
 	};
 	elFill.onclick = () => {
-		const n = SEL.node;
-		if (!n || !GR.nodeById.has(n.id)) { elInjMsg.textContent = "select a node first"; return; }
+		const n = selectedUnit();
+		if (!n) { elInjMsg.textContent = "select a " + unitName() + " first"; return; }
 		const amt = injectTo(n, n.cap);
 		elInjMsg.textContent = "+" + fmt(amt, 0) + " px³";
 		refreshDiag();
 	};
 	elEmpty.onclick = () => {
-		const n = SEL.node;
-		if (!n || !GR.nodeById.has(n.id)) { elInjMsg.textContent = "select a node first"; return; }
+		const n = selectedUnit();
+		if (!n) { elInjMsg.textContent = "select a " + unitName() + " first"; return; }
 		const amt = drainNode(n);
 		elInjMsg.textContent = "-" + fmt(amt, 0) + " px³";
 		refreshDiag();
@@ -175,6 +194,12 @@ function initUi() {
 		refreshDiag();
 	};
 	elChkRain.onchange = () => { SIM.rain = elChkRain.checked; SIM.rainAcc = 0; };
+	elChkSeg.onchange = () => {
+		const lost = switchSegMode(elChkSeg.checked);
+		elInjMsg.textContent = lost > 0 ? "mode switched; " + fmt(lost, 0) + " px³ had no room and was removed" : "mode: " + (CFG.segMode ? "pipes" : "nodes");
+		uiSyncMode();
+		refreshDiag();
+	};
 	elChkRotate.onchange = () => setRotate(elChkRotate.checked);
 	elChkAdaptive.onchange = () => { EDIT.adaptive = elChkAdaptive.checked; };
 	elChkDiag.onchange = () => {
@@ -202,4 +227,4 @@ function initUi() {
 	uiSyncPause();
 	drawGravity();
 }
-if (typeof module !== "undefined") module.exports = { initUi, uiSyncPause, uiSyncGravity, drawGravity, nodeTipText, segTipText, uiHoverTip, uiHideTip, refreshDiag };
+if (typeof module !== "undefined") module.exports = { initUi, uiSyncPause, uiSyncGravity, uiSyncMode, drawGravity, nodeTipText, segTipText, uiHoverTip, uiHideTip, refreshDiag };

@@ -110,6 +110,10 @@ function strokeEnd(x, y) {
 	EDIT.distSince = 0;
 	EDIT.lastNode = null;
 }
+function wheelResize(unit, step) {
+	if (CFG.segMode) resizeSeg(unit, unit.w + step);
+	else resizeNode(unit, unit.r + step);
+}
 function updateHover(x, y) {
 	HOV.node = hitNodeAt(x, y, 3);
 	HOV.nx = HITNODE.x;
@@ -183,12 +187,12 @@ function initInput() {
 		const r = cvs.getBoundingClientRect();
 		screenToWorld(e.clientX - r.left, e.clientY - r.top, _p);
 		updateHover(_p.x, _p.y);
-		const node = HOV.node || SEL.node;
-		if (!node) return;
+		const unit = CFG.segMode ? (HOV.seg || SEL.seg) : (HOV.node || SEL.node);
+		if (!unit) return;
 		e.preventDefault();
 		EDIT.wheelAcc += e.deltaY !== 0 ? e.deltaY : e.deltaX; // shift+wheel arrives on the x axis in some browsers
-		while (EDIT.wheelAcc <= -40) { resizeNode(node, node.r + 1); EDIT.wheelAcc += 40; }
-		while (EDIT.wheelAcc >= 40) { resizeNode(node, node.r - 1); EDIT.wheelAcc -= 40; }
+		while (EDIT.wheelAcc <= -40) { wheelResize(unit, 1); EDIT.wheelAcc += 40; }
+		while (EDIT.wheelAcc >= 40) { wheelResize(unit, -1); EDIT.wheelAcc -= 40; }
 	}, { passive: false });
 	window.addEventListener("keydown", (e) => {
 		const tag = e.target && e.target.tagName;

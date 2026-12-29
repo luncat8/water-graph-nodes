@@ -5,6 +5,7 @@ const TOT = { total: 0, err: 0 };
 function totalWater() {
 	let t = 0;
 	for (let i = 0; i < GR.nodes.length; i++) t += GR.nodes[i].water;
+	for (let i = 0; i < GR.segs.length; i++) t += GR.segs[i].water;
 	return t;
 }
 function fillTotals(out) {
@@ -33,8 +34,9 @@ function injectTo(node, amt) {
 	return actual;
 }
 function injectRandom(amt) {
-	if (!GR.nodes.length) return 0;
-	return injectTo(GR.nodes[(Math.random() * GR.nodes.length) | 0], amt);
+	const units = CFG.segMode ? GR.segs : GR.nodes;
+	if (!units.length) return 0;
+	return injectTo(units[(Math.random() * units.length) | 0], amt);
 }
 function drainNode(node) {
 	if (!node || !(node.water > 0)) return 0;
@@ -44,6 +46,10 @@ function drainNode(node) {
 	return amt;
 }
 function simStep() {
+	if (CFG.segMode) simStepSeg();
+	else simStepNode();
+}
+function simStepNode() {
 	const dt = CFG.dt;
 	for (let i = 0; i < GR.nodes.length; i++) {
 		const n = GR.nodes[i];
@@ -114,6 +120,153 @@ function simStep() {
 	SIM.steps++;
 	if (total > SIM.maxTotal) SIM.maxTotal = total;
 }
+let _adjStart = new Int32Array(0), _adjFill = new Int32Array(0), _adjList = new Int32Array(0);
+// flat incidence lists, rebuilt each step into grown-on-demand buffers: O(V+E), no per-step allocation
+function buildAdjacency() {
+	const nN = GR.nodes.length, nS = GR.segs.length;
+	if (_adjStart.length < nN + 1) {
+		_adjStart = new Int32Array(2 * nN + 2);
+		_adjFill = new Int32Array(2 * nN + 2);
+	}
+	if (_adjList.length < 2 * nS) _adjList = new Int32Array(4 * nS + 2);
+	for (let i = 0; i <= nN; i++) _adjStart[i] = 0;
+	for (let i = 0; i < nN; i++) GR.nodes[i].idx = i;
+	for (let i = 0; i < nS; i++) {
+		const s = GR.segs[i];
+		_adjStart[s.na.idx + 1]++;
+		_adjStart[s.nb.idx + 1]++;
+	}
+	for (let i = 0; i < nN; i++) _adjStart[i + 1] += _adjStart[i];
+	for (let i = 0; i < nN; i++) _adjFill[i] = _adjStart[i];
+	for (let i = 0; i < nS; i++) {
+		const s = GR.segs[i];
+		_adjList[_adjFill[s.na.idx]++] = i;
+		_adjList[_adjFill[s.nb.idx]++] = i;
+	}
+}
+// signed flow from segment i to segment j through their shared node; k is the node degree
+function pairFlow(i, j, node, k) {
+	const a = GR.segs[i], b = GR.segs[j];
+	const ha = a.na === node ? a.headA : a.headB;
+	const hb = b.na === node ? b.headA : b.headB;
+	const c = 1 / ((a.res / a.w + b.res / b.w) * (k - 1));
+	return c * (ha - hb) * CFG.dt;
+}
+function setEndQ(seg, node, q) {
+	if (seg.na === node) seg.qA += q;
+	else seg.qB += q;
+}
+// the first pass sums each segment's gross outflow and inflow; the second applies the limited transfers
+function proposeFlows(pass) {
+	const dt = CFG.dt;
+	for (let v = 0; v < GR.nodes.length; v++) {
+		const start = _adjStart[v], end = _adjStart[v + 1], k = end - start;
+		if (k < 2) continue;
+		const node = GR.nodes[v];
+		for (let a = start; a < end; a++) {
+			for (let b = a + 1; b < end; b++) {
+				const ia = _adjList[a], ib = _adjList[b];
+				const p = pairFlow(ia, ib, node, k);
+				if (p === 0) continue;
+				let src = GR.segs[ia], dst = GR.segs[ib], amt = p;
+				if (p < 0) { src = GR.segs[ib]; dst = GR.segs[ia]; amt = -p; }
+				if (pass === 0) {
+					src.outTot += amt;
+					dst.inTot += amt;
+					continue;
+				}
+				amt *= src.outScale * dst.inScale;
+				if (!(amt > 0)) continue;
+				src.dW -= amt;
+				dst.dW += amt;
+				setEndQ(src, node, -amt / dt);
+				setEndQ(dst, node, amt / dt);
+			}
+		}
+	}
+}
+function simStepSeg() {
+	const segs = GR.segs;
+	buildAdjacency();
+	for (let i = 0; i < segs.length; i++) {
+		const s = segs[i];
+		if (s.water > s.cap) { SIM.removed += s.water - s.cap; s.water = s.cap; }
+		if (s.water < 0) s.water = 0;
+		segSolveH(s);
+		s.outTot = 0; s.inTot = 0; s.dW = 0; s.qA = 0; s.qB = 0;
+	}
+	proposeFlows(0);
+	for (let i = 0; i < segs.length; i++) {
+		const s = segs[i];
+		const room = s.cap - s.water;
+		s.outScale = s.outTot > s.water && s.outTot > 0 ? s.water / s.outTot : 1;
+		s.inScale = s.inTot > room && s.inTot > 0 ? Math.max(0, room) / s.inTot : 1;
+	}
+	proposeFlows(1);
+	let total = 0;
+	for (let i = 0; i < segs.length; i++) {
+		const s = segs[i];
+		let w = s.water + s.dW;
+		if (w < 0) {
+			if (w >= -1e-9) w = 0;
+			else SIM.negViol++;
+		} else if (w > s.cap) {
+			if (w <= s.cap + 1e-9) w = s.cap;
+			else SIM.capViol++;
+		}
+		s.water = w;
+		s.actRate = (s.qA - s.qB) * 0.5;
+		total += w;
+	}
+	for (let i = 0; i < GR.nodes.length; i++) total += GR.nodes[i].water;
+	SIM.steps++;
+	if (total > SIM.maxTotal) SIM.maxTotal = total;
+}
+function spreadNodeToSegs(node) {
+	const W = node.water;
+	node.water = 0;
+	if (!(W > 0)) return 0;
+	let free = 0;
+	for (let i = 0; i < GR.segs.length; i++) {
+		const s = GR.segs[i];
+		if (s.na === node || s.nb === node) free += Math.max(0, s.cap - s.water);
+	}
+	if (!(free > 0)) return W;
+	const give = W < free ? W : free;
+	for (let i = 0; i < GR.segs.length; i++) {
+		const s = GR.segs[i];
+		if (s.na === node || s.nb === node) s.water += give * Math.max(0, s.cap - s.water) / free;
+	}
+	return W - give;
+}
+function spreadSegToNodes(seg) {
+	const W = seg.water;
+	seg.water = 0;
+	if (!(W > 0)) return 0;
+	const fa = Math.max(0, seg.na.cap - seg.na.water);
+	const fb = seg.nb === seg.na ? 0 : Math.max(0, seg.nb.cap - seg.nb.water);
+	const free = fa + fb;
+	if (!(free > 0)) return W;
+	const give = W < free ? W : free;
+	seg.na.water += give * fa / free;
+	seg.nb.water += give * fb / free;
+	return W - give;
+}
+// conversion keeps water where it can be stored; the returned remainder had no room and is removed
+function switchSegMode(on) {
+	const want = !!on;
+	if (want === CFG.segMode) return 0;
+	let rem = 0;
+	if (want) {
+		for (let i = 0; i < GR.nodes.length; i++) rem += spreadNodeToSegs(GR.nodes[i]);
+	} else {
+		for (let i = 0; i < GR.segs.length; i++) rem += spreadSegToNodes(GR.segs[i]);
+	}
+	CFG.segMode = want;
+	refreshDrawRadii();
+	simResetTotals();
+	return rem;
+}
 function simAdvance(realDt) {
 	if (SIM.paused || !(realDt > 0)) return 0;
 	if (SIM.rain) {
@@ -135,4 +288,4 @@ function simAdvance(realDt) {
 	}
 	return ran;
 }
-if (typeof module !== "undefined") module.exports = { SIM, TOT, totalWater, fillTotals, simResetTotals, injectTo, injectRandom, drainNode, simStep, simAdvance };
+if (typeof module !== "undefined") module.exports = { SIM, TOT, totalWater, fillTotals, simResetTotals, injectTo, injectRandom, drainNode, simStep, simStepNode, simStepSeg, switchSegMode, buildAdjacency, proposeFlows, simAdvance };

@@ -24,5 +24,8 @@ function setGravityVec(px, py) {
 function dropOf(seg) {
 	return GRAV.s * CFG.slopeK * (seg.dx * GRAV.dx + seg.dy * GRAV.dy);
 }
+function elevAt(x, y) {
+	return -GRAV.s * CFG.slopeK * ((x - CFG.W * 0.5) * GRAV.dx + (y - CFG.H * 0.5) * GRAV.dy);
+}
 setGravity(180, 1);
-if (typeof module !== "undefined") module.exports = { GRAV, setGravity, setGravityVec, dropOf };
+if (typeof module !== "undefined") module.exports = { GRAV, setGravity, setGravityVec, dropOf, elevAt };

@@ -18,6 +18,8 @@ const CFG = {
 	rainEvery: 0.25,
 	controlDead: 10,
 	controlMax: 60,
-	injectAmt: 200
+	injectAmt: 200,
+	segMode: false,
+	segW: 8
 };
 if (typeof module !== "undefined") module.exports = { CFG };
