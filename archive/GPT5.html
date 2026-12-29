@@ -1,0 +1,1096 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Toroidal Water Flow Simulator</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#101820;color:#dce7ed;font:13px system-ui,sans-serif}
+header{padding:12px 16px;background:#172530;font-weight:700}
+main{height:calc(100vh - 42px);display:flex;flex-direction:column}
+.toolbar{display:flex;align-items:center;flex-wrap:wrap;gap:9px;padding:8px 12px;background:#192832;border-bottom:1px solid #344651}
+button,select,input{background:#263944;color:#e3edf2;border:1px solid #50616c;border-radius:4px;padding:5px 8px;font:inherit}
+button{cursor:pointer}
+button:hover{background:#385364}
+label{display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
+input[type=range]{width:90px;padding:0}
+input[type=number]{width:65px}
+.workspace{display:flex;flex:1;min-height:0}
+.canvaswrap{position:relative;flex:1;min-width:0;overflow:hidden}
+canvas{width:100%;height:100%;display:block;touch-action:none}
+#stats{width:250px;overflow:auto;padding:12px;background:#172530;border-left:1px solid #344651;font-size:12px;line-height:1.8}
+.metric{display:flex;justify-content:space-between;gap:5px;border-bottom:1px solid #30424d}
+.metric span:last-child{color:#8fdbf3;font-variant-numeric:tabular-nums}
+#tip{display:none;position:absolute;pointer-events:none;background:#0c1821ed;border:1px solid #547181;border-radius:5px;padding:8px;white-space:pre-line;font-size:11px;z-index:2}
+.bottom{padding:5px 12px;background:#172530;color:#91a8b5;font-size:11px}
+@media(max-width:650px){#stats{display:none}}
+</style>
+</head>
+<body>
+<header>2D Water Flow — Toroidal Graph Simulator</header>
+<main>
+<div class="toolbar">
+<button id="pause">Pause</button>
+<button id="reset">Reset</button>
+<button id="inject">Inject water</button>
+<label>Amount <input id="amount" type="number" value="200" min="0"></label>
+<label>Speed <input id="speed" type="range" min="0" max="5" step=".1" value="1"><span id="speedVal">1×</span></label>
+<label>Scene <select id="scene">
+<option value="empty">Empty</option>
+<option value="A" selected>A: Wrapped circulation</option>
+<option value="B">B: Radial fan</option>
+</select></label>
+<label><input type="checkbox" id="rotate"> Rotate map</label>
+<label><input type="checkbox" id="adaptive"> Adaptive spacing</label>
+<label><input type="checkbox" id="diagnostics" checked> Diagnostics</label>
+<label>Spacing <input id="spacing" type="number" value="30" min="5" max="100"></label>
+</div>
+<div class="toolbar">
+<label>Resistance <input id="resistance" type="number" value=".0006" min=".000001" step=".0001"></label>
+<label>Slope <input id="slope" type="number" value="1.5" min="0" step=".1"></label>
+<span>Gravity: <span id="angle">180°</span></span>
+<span>Inclination: <span id="inclination">100%</span></span>
+<span>Ctrl + drag: draw · Click: select · Shift + wheel: resize · Drag dial: gravity</span>
+</div>
+<div class="workspace">
+<div class="canvaswrap" id="wrap">
+<canvas id="canvas"></canvas>
+<div id="tip"></div>
+</div>
+<aside id="stats">
+<h3>Diagnostics</h3>
+<div id="metrics"></div>
+<h3>Selected node</h3>
+<div id="selected">None</div>
+<h3>Gravity</h3>
+<div id="gravityInfo"></div>
+</aside>
+</div>
+<div class="bottom">800 × 600 toroidal world · Fixed timestep 1/60 s · Volume in px³</div>
+</main>
+
+<script>
+"use strict";
+
+// ============================================================
+// PARAMETERS
+// ============================================================
+const P={
+	W:800,H:600,
+	spacing:30,
+	radius:6,
+	maxDepth:10,
+	slope:1.5,
+	resistance:.0006,
+	dt:1/60,
+	maxSteps:5,
+	coincidence:2,
+	merge:6,
+	controlDead:10,
+	controlMax:60
+};
+
+const TAU=2*Math.PI;
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+const mod=(v,n)=>((v%n)+n)%n;
+const area=r=>Math.PI*r*r;
+const capacity=n=>area(n.r)*P.maxDepth;
+const canonical=p=>({x:mod(p.x,P.W),y:mod(p.y,P.H)});
+
+// ============================================================
+// STATE
+// ============================================================
+let nodes=[],edges=[];
+let nextNode=1,nextEdge=1;
+let gravity={x:0,y:1,s:1};
+let running=true,rotation=false;
+let selected=null,hover=null,drawState=null;
+let injected=0,removed=0,initialWater=0,maxWater=0;
+let steps=0,capacityViolations=0,negativeViolations=0;
+let accumulator=0,lastTime=0,particlesTime=0;
+let canvas,ctx,wrap,tip;
+let Wpx=1280,Hpx=800,dpr=1;
+let gravityDragging=false;
+
+// ============================================================
+// GRAPH DATA
+// ============================================================
+function makeNode(p,r=P.radius,water=0){
+	const q=canonical(p);
+	const n={id:nextNode++,x:q.x,y:q.y,r,water};
+	nodes.push(n);
+	return n;
+}
+function getNode(id){return nodes.find(n=>n.id===id)}
+function makeEdge(a,b,dx,dy){
+	if(!a||!b||a.id===b.id||Math.hypot(dx,dy)<1e-7)return null;
+
+	let aa=a.id,bb=b.id,xx=dx,yy=dy;
+	if(aa>bb){[aa,bb]=[bb,aa];xx=-xx;yy=-yy}
+
+	const key=`${aa}:${bb}:${xx.toFixed(5)}:${yy.toFixed(5)}`;
+	if(edges.some(e=>e.key===key))return null;
+
+	const e={
+	id:nextEdge++,a:a.id,b:b.id,dx,dy,key,
+	actual:0,proposed:0,potential:0,drop:0
+	};
+	edges.push(e);
+	return e;
+}
+function removeEdge(e){edges=edges.filter(x=>x!==e)}
+function findNode(p,tol=P.coincidence){
+	return nodes.find(n=>{
+	const dx=Math.min(mod(n.x-p.x,P.W),mod(p.x-n.x,P.W));
+	const dy=Math.min(mod(n.y-p.y,P.H),mod(p.y-n.y,P.H));
+	return Math.hypot(dx,dy)<=tol;
+	});
+}
+function getOrCreateNode(p,tol=P.coincidence){
+	return findNode(canonical(p),tol)||makeNode(p);
+}
+function totalWater(){return nodes.reduce((s,n)=>s+n.water,0)}
+
+// ============================================================
+// GEOMETRY AND INTERSECTIONS
+// ============================================================
+function cross(ax,ay,bx,by){return ax*by-ay*bx}
+
+function intersection(p,q,a,b){
+	const rx=q.x-p.x,ry=q.y-p.y;
+	const sx=b.x-a.x,sy=b.y-a.y;
+	const den=cross(rx,ry,sx,sy);
+	if(Math.abs(den)<1e-9)return null;
+
+	const t=cross(a.x-p.x,a.y-p.y,sx,sy)/den;
+	const u=cross(a.x-p.x,a.y-p.y,rx,ry)/den;
+
+	if(t<=1e-7||t>=1-1e-7||u<=1e-7||u>=1-1e-7)return null;
+
+	return {t,u,p:{x:p.x+t*rx,y:p.y+t*ry}};
+}
+
+function splitEdgeAt(e,t,p){
+	if(t<=1e-7||t>=1-1e-7)return getOrCreateNode(p);
+
+	const a=getNode(e.a),b=getNode(e.b);
+	const dx=e.dx,dy=e.dy;
+	const middle=getOrCreateNode(p);
+	removeEdge(e);
+
+	makeEdge(a,middle,dx*t,dy*t);
+	makeEdge(middle,b,dx*(1-t),dy*(1-t));
+
+	return middle;
+}
+
+function connectPathSegment(p0,p1){
+	const dx=p1.x-p0.x,dy=p1.y-p0.y;
+	if(Math.hypot(dx,dy)<1e-6)return;
+
+	const cuts=[];
+
+	for(const e of edges.slice()){
+	const a=getNode(e.a);
+	if(!a)continue;
+	const b={x:a.x+e.dx,y:a.y+e.dy};
+
+	const minX=Math.floor((Math.min(p0.x,p1.x)-Math.max(a.x,b.x))/P.W)-1;
+	const maxX=Math.ceil((Math.max(p0.x,p1.x)-Math.min(a.x,b.x))/P.W)+1;
+	const minY=Math.floor((Math.min(p0.y,p1.y)-Math.max(a.y,b.y))/P.H)-1;
+	const maxY=Math.ceil((Math.max(p0.y,p1.y)-Math.min(a.y,b.y))/P.H)+1;
+
+	for(let ix=minX;ix<=maxX;ix++){
+	for(let iy=minY;iy<=maxY;iy++){
+	const sx=ix*P.W,sy=iy*P.H;
+	const hit=intersection(p0,p1,
+	{x:a.x+sx,y:a.y+sy},
+	{x:b.x+sx,y:b.y+sy});
+	if(hit)cuts.push({t:hit.t,e,u:hit.u,p:hit.p});
+	}
+	}
+	}
+
+	cuts.sort((a,b)=>a.t-b.t);
+
+	const unique=[];
+	for(const c of cuts){
+	if(!unique.length||Math.abs(c.t-unique.at(-1).t)>1e-6)unique.push(c);
+	}
+
+	const split=[];
+	for(const c of unique){
+	if(!edges.includes(c.e))continue;
+	const a=getNode(c.e.a);
+	if(!a)continue;
+
+	const p={
+	x:c.p.x-Math.round((c.p.x-a.x)/P.W)*P.W,
+	y:c.p.y-Math.round((c.p.y-a.y)/P.H)*P.H
+	};
+
+	const n=splitEdgeAt(c.e,c.u,p);
+	split.push({t:c.t,node:n,p:c.p});
+	}
+
+	const parts=[
+	{t:0,node:getOrCreateNode(p0),p:p0},
+	...split,
+	{t:1,node:getOrCreateNode(p1),p:p1}
+	];
+	parts.sort((a,b)=>a.t-b.t);
+
+	for(let i=0;i<parts.length-1;i++){
+	const a=parts[i],b=parts[i+1];
+	if(a.node.id===b.node.id)continue;
+	makeEdge(a.node,b.node,b.p.x-a.p.x,b.p.y-a.p.y);
+	}
+}
+
+// ============================================================
+// DRAWING WITH PATH-DISTANCE SPACING
+// ============================================================
+function addDrawPoint(p){
+	if(!drawState){
+	drawState={last:p,previousPlaced:p,carry:0};
+	return;
+	}
+
+	const s=drawState;
+	const dx=p.x-s.last.x,dy=p.y-s.last.y;
+	const length=Math.hypot(dx,dy);
+	if(length<1e-8){s.last=p;return}
+
+	let travelled=0;
+
+	while(s.carry+length-travelled>=P.spacing){
+	const need=P.spacing-s.carry;
+	travelled+=need;
+
+	const t=travelled/length;
+	const next={
+	x:s.last.x+dx*t,
+	y:s.last.y+dy*t
+	};
+
+	connectPathSegment(s.previousPlaced,next);
+	s.previousPlaced=next;
+	s.carry=0;
+	}
+
+	s.carry+=length-travelled;
+	s.last=p;
+}
+
+function finishDrawing(p){
+	if(drawState&&p){
+	const s=drawState;
+	if(Math.hypot(p.x-s.previousPlaced.x,p.y-s.previousPlaced.y)>=P.spacing*.35){
+	connectPathSegment(s.previousPlaced,p);
+	}
+	}
+	drawState=null;
+}
+
+// ============================================================
+// HYDRAULIC MODEL
+// ============================================================
+function virtualDrop(e){
+	return gravity.s*P.slope*(e.dx*gravity.x+e.dy*gravity.y);
+}
+
+function simulateOneStep(order=null){
+	const ordered=order||edges;
+
+	// Snapshot: every proposal uses old state.
+	const old=new Map(nodes.map(n=>[n.id,n.water]));
+	const outgoing=new Map(nodes.map(n=>[n.id,0]));
+	const incoming=new Map(nodes.map(n=>[n.id,0]));
+	const transfers=[];
+
+	// PHASE 1: proposals.
+	for(const e of ordered){
+	const a=getNode(e.a),b=getNode(e.b);
+	if(!a||!b)continue;
+
+	const wa=old.get(a.id),wb=old.get(b.id);
+	const depthA=wa/area(a.r);
+	const depthB=wb/area(b.r);
+
+	const drop=virtualDrop(e);
+	const potential=drop+depthA-depthB;
+	const resistance=P.resistance*Math.hypot(e.dx,e.dy);
+
+	const rate=potential/resistance;
+	const volume=rate*P.dt;
+
+	e.drop=drop;
+	e.potential=potential;
+	e.proposed=rate;
+
+	const source=volume>=0?a.id:b.id;
+	const dest=volume>=0?b.id:a.id;
+	const amount=Math.abs(volume);
+
+	transfers.push({
+	e,source,dest,amount,
+	sign:volume>=0?1:-1
+	});
+
+	outgoing.set(source,outgoing.get(source)+amount);
+	}
+
+	// PHASE 2: outgoing source limitation.
+	for(const tr of transfers){
+	const total=outgoing.get(tr.source);
+	const available=old.get(tr.source);
+	if(total>available&&total>0)tr.amount*=available/total;
+	incoming.set(tr.dest,incoming.get(tr.dest)+tr.amount);
+	}
+
+	// PHASE 3: incoming destination limitation.
+	const scales=new Map();
+
+	for(const n of nodes){
+	const total=incoming.get(n.id);
+	const free=Math.max(0,capacity(n)-old.get(n.id));
+	scales.set(n.id,total>free&&total>0?free/total:1);
+	}
+
+	// PHASE 4: simultaneous application.
+	const delta=new Map(nodes.map(n=>[n.id,0]));
+
+	for(const tr of transfers){
+	const accepted=tr.amount*scales.get(tr.dest);
+
+	delta.set(tr.source,delta.get(tr.source)-accepted);
+	delta.set(tr.dest,delta.get(tr.dest)+accepted);
+
+	tr.e.actual=tr.sign*accepted/P.dt;
+	}
+
+	for(const n of nodes){
+	let value=old.get(n.id)+delta.get(n.id);
+	const tol=1e-8;
+
+	if(value< -tol)negativeViolations++;
+	if(value>capacity(n)+tol)capacityViolations++;
+
+	if(value<0&&value>=-tol)value=0;
+	if(value>capacity(n)&&value<=capacity(n)+tol)value=capacity(n);
+
+	n.water=value;
+	}
+
+	steps++;
+	maxWater=Math.max(maxWater,totalWater());
+}
+
+// ============================================================
+// TEST SCENES
+// ============================================================
+function clearGraph(){
+	nodes=[];
+	edges=[];
+	nextNode=1;
+	nextEdge=1;
+	selected=null;
+	drawState=null;
+}
+
+function resetCounters(){
+	injected=0;
+	removed=0;
+	steps=0;
+	capacityViolations=0;
+	negativeViolations=0;
+	initialWater=totalWater();
+	maxWater=initialWater;
+}
+
+function sceneEmpty(){
+	clearGraph();
+	resetCounters();
+}
+
+function sceneA(){
+	clearGraph();
+
+	const list=[];
+	for(let i=0;i<20;i++){
+	list.push(makeNode({x:400,y:i*30},6,i===1?200:0));
+	}
+
+	for(let i=0;i<list.length-1;i++){
+	makeEdge(list[i],list[i+1],0,30);
+	}
+
+	// One genuine wrapped edge with downward displacement.
+	makeEdge(list.at(-1),list[0],0,30);
+
+	gravity={x:0,y:1,s:1};
+	resetCounters();
+}
+
+function sceneB(){
+	clearGraph();
+
+	const center=makeNode({x:400,y:300},6,area(6)*10);
+
+	for(const degrees of [180,100,90,80]){
+	const rad=degrees*Math.PI/180;
+
+	const p={
+	x:400+60*Math.sin(rad),
+	y:300-60*Math.cos(rad)
+	};
+
+	const n=makeNode(p,6,0);
+	makeEdge(center,n,p.x-center.x,p.y-center.y);
+	}
+
+	gravity={x:0,y:1,s:1};
+	resetCounters();
+}
+
+function loadScene(s){
+	if(s==="A")sceneA();
+	else if(s==="B")sceneB();
+	else sceneEmpty();
+
+	accumulator=0;
+}
+
+// ============================================================
+// COORDINATE TRANSFORMS
+// ============================================================
+function rotationAngle(){
+	if(!rotation||gravity.s<.001)return 0;
+	return Math.PI/2-Math.atan2(gravity.y,gravity.x);
+}
+
+function transformPoint(x,y){
+	const a=rotationAngle();
+	const cx=Wpx/2,cy=Hpx/2;
+	const dx=x-cx,dy=y-cy;
+
+	return {
+	x:cx+dx*Math.cos(a)-dy*Math.sin(a),
+	y:cy+dx*Math.sin(a)+dy*Math.cos(a)
+	};
+}
+
+function inversePoint(x,y){
+	const a=-rotationAngle();
+	const cx=Wpx/2,cy=Hpx/2;
+	const dx=x-cx,dy=y-cy;
+
+	return {
+	x:cx+dx*Math.cos(a)-dy*Math.sin(a),
+	y:cy+dx*Math.sin(a)+dy*Math.cos(a)
+	};
+}
+
+function screenToWorld(x,y){
+	const p=inversePoint(x,y);
+	return {
+	x:p.x-Wpx/2+P.W/2,
+	y:p.y-Hpx/2+P.H/2
+	};
+}
+
+function worldToScreen(p){
+	return transformPoint(
+	Wpx/2+p.x-P.W/2,
+	Hpx/2+p.y-P.H/2
+	);
+}
+
+// ============================================================
+// RENDERING
+// ============================================================
+function resize(){
+	const r=wrap.getBoundingClientRect();
+	dpr=Math.min(devicePixelRatio||1,2);
+	Wpx=r.width;
+	Hpx=r.height;
+
+	canvas.width=Math.round(Wpx*dpr);
+	canvas.height=Math.round(Hpx*dpr);
+	ctx.setTransform(dpr,0,0,dpr,0,0);
+}
+
+function drawGrid(){
+	ctx.strokeStyle="rgba(110,151,172,.055)";
+	ctx.lineWidth=1;
+
+	for(let x=0;x<Wpx;x+=40){
+	ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,Hpx);ctx.stroke();
+	}
+	for(let y=0;y<Hpx;y+=40){
+	ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(Wpx,y);ctx.stroke();
+	}
+}
+
+function drawEdges(ox,oy){
+	for(const e of edges){
+	const a=getNode(e.a);
+	if(!a)continue;
+
+	const x=ox+a.x,y=oy+a.y;
+	const bx=x+e.dx,by=y+e.dy;
+
+	ctx.strokeStyle=e.actual===0?"#526b79":
+	e.actual>0?"#3da5c9":"#d5a85a";
+	ctx.lineWidth=e.actual===0?1.4:2;
+
+	ctx.beginPath();
+	ctx.moveTo(x,y);
+	ctx.lineTo(bx,by);
+	ctx.stroke();
+
+	// Particles use accepted actual flow only.
+	if(Math.abs(e.actual)>1e-12){
+	const magnitude=Math.abs(e.actual);
+	const direction=e.actual>0?1:-1;
+	const phase=(particlesTime*(.3+Math.log1p(magnitude)*.3))%1;
+	const density=Math.min(8,Math.max(1,Math.ceil(magnitude*1.5)));
+
+	for(let i=0;i<density;i++){
+	const t=mod(phase+i/density,1);
+	const u=direction>0?t:1-t;
+
+	ctx.fillStyle="#b9efff";
+	ctx.beginPath();
+	ctx.arc(x+e.dx*u,y+e.dy*u,2,0,TAU);
+	ctx.fill();
+	}
+	}
+
+	if(hover?.type==="edge"&&hover.id===e.id){
+	ctx.strokeStyle="#fff";
+	ctx.lineWidth=3;
+	ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(bx,by);ctx.stroke();
+	}
+	}
+}
+
+function drawNodes(ox,oy){
+	for(const n of nodes){
+	const x=ox+n.x,y=oy+n.y;
+
+	ctx.fillStyle="#344d5b";
+	ctx.beginPath();
+	ctx.arc(x,y,n.r,0,TAU);
+	ctx.fill();
+
+	const depth=n.water/area(n.r);
+	const fill=clamp(depth/P.maxDepth,0,1);
+
+	if(fill>0){
+	const h=2*n.r*fill;
+
+	ctx.save();
+	ctx.beginPath();
+	ctx.arc(x,y,n.r,0,TAU);
+	ctx.clip();
+
+	ctx.fillStyle="#29a8d3";
+	ctx.fillRect(x-n.r,y+n.r-h,2*n.r,h);
+
+	ctx.strokeStyle="#b9f2ff";
+	ctx.beginPath();
+	ctx.moveTo(x-n.r,y+n.r-h);
+	ctx.lineTo(x+n.r,y+n.r-h);
+	ctx.stroke();
+
+	ctx.restore();
+	}
+
+	ctx.strokeStyle=n.id===selected?"#ffdf79":"#8ba8b8";
+	ctx.lineWidth=n.id===selected?2.5:1;
+	ctx.beginPath();
+	ctx.arc(x,y,n.r,0,TAU);
+	ctx.stroke();
+
+	if(n.id===selected){
+	ctx.fillStyle="#fff";
+	ctx.font="11px system-ui";
+	ctx.fillText(
+	n.water.toFixed(1)+" / "+capacity(n).toFixed(1),
+	x+n.r+5,y-5
+	);
+	}
+	}
+}
+
+function drawGravityDial(){
+	const x=Wpx-85,y=85,r=60;
+
+	ctx.fillStyle="#192d38";
+	ctx.strokeStyle="#627c8b";
+	ctx.lineWidth=1;
+	ctx.beginPath();
+	ctx.arc(x,y,r,0,TAU);
+	ctx.fill();
+	ctx.stroke();
+
+	ctx.strokeStyle="#425c6b";
+	ctx.beginPath();
+	ctx.moveTo(x-r,y);ctx.lineTo(x+r,y);
+	ctx.moveTo(x,y-r);ctx.lineTo(x,y+r);
+	ctx.stroke();
+
+	ctx.fillStyle="#a9bdc9";
+	ctx.font="10px system-ui";
+	ctx.fillText("GRAVITY",x-24,y-r-8);
+
+	const px=x+gravity.x*gravity.s*r;
+	const py=y+gravity.y*gravity.s*r;
+
+	ctx.strokeStyle="#57c7eb";
+	ctx.lineWidth=2;
+	ctx.beginPath();
+	ctx.moveTo(x,y);
+	ctx.lineTo(px,py);
+	ctx.stroke();
+
+	ctx.fillStyle="#57c7eb";
+	ctx.beginPath();
+	ctx.arc(px,py,5,0,TAU);
+	ctx.fill();
+}
+
+function drawTooltip(){
+	if(!hover){
+	tip.style.display="none";
+	return;
+	}
+
+	let text="";
+
+	if(hover.type==="node"){
+	const n=getNode(hover.id);
+	if(!n)return;
+
+	const depth=n.water/area(n.r);
+
+	text=`NODE ${n.id}
+Water: ${n.water.toFixed(4)} px³
+Capacity: ${capacity(n).toFixed(4)} px³
+Fill: ${(100*n.water/capacity(n)).toFixed(2)}%
+Storage area: ${area(n.r).toFixed(3)} px²
+Water depth: ${depth.toFixed(4)} px
+Terrain reference: 0
+Surface elevation: ${depth.toFixed(4)}`;
+	}else{
+	const e=edges.find(e=>e.id===hover.id);
+	if(!e)return;
+
+	const a=getNode(e.a),b=getNode(e.b);
+	const len=Math.hypot(e.dx,e.dy);
+	const depthA=a.water/area(a.r);
+	const depthB=b.water/area(b.r);
+
+	text=`SEGMENT ${e.id}
+A → B: ${e.a} → ${e.b}
+Length: ${len.toFixed(3)} px
+Resistance: ${(P.resistance*len).toExponential(4)}
+Elevation drop: ${e.drop.toFixed(4)} px
+Depth difference: ${(depthA-depthB).toFixed(4)} px
+Potential difference: ${e.potential.toFixed(4)}
+Proposed rate: ${e.proposed.toFixed(5)} px³/s
+Actual rate: ${e.actual.toFixed(5)} px³/s
+Direction: ${e.actual>0?"A → B":e.actual<0?"B → A":"Stopped"}`;
+	}
+
+	tip.textContent=text;
+	tip.style.display="block";
+	tip.style.left=clamp(hover.sx+12,0,Wpx-300)+"px";
+	tip.style.top=clamp(hover.sy+12,0,Hpx-180)+"px";
+}
+
+function draw(){
+	ctx.clearRect(0,0,Wpx,Hpx);
+
+	ctx.save();
+	ctx.translate(Wpx/2,Hpx/2);
+	ctx.rotate(rotationAngle());
+	ctx.translate(-Wpx/2,-Hpx/2);
+
+	drawGrid();
+
+	const cameraX=Wpx/2-P.W/2;
+	const cameraY=Hpx/2-P.H/2;
+
+	const minTX=Math.floor(-cameraX/P.W)-1;
+	const maxTX=Math.ceil((Wpx-cameraX)/P.W)+1;
+	const minTY=Math.floor(-cameraY/P.H)-1;
+	const maxTY=Math.ceil((Hpx-cameraY)/P.H)+1;
+
+	for(let tx=minTX;tx<=maxTX;tx++){
+	for(let ty=minTY;ty<=maxTY;ty++){
+	const ox=cameraX+tx*P.W;
+	const oy=cameraY+ty*P.H;
+
+	ctx.strokeStyle="rgba(113,153,174,.22)";
+	ctx.lineWidth=1;
+	ctx.strokeRect(ox,oy,P.W,P.H);
+
+	drawEdges(ox,oy);
+	drawNodes(ox,oy);
+	}
+	}
+
+	ctx.restore();
+	drawGravityDial();
+	drawTooltip();
+}
+
+// ============================================================
+// HIT TESTING
+// ============================================================
+function hitTest(sx,sy){
+	let best=null,bestDistance=Infinity;
+
+	for(const n of nodes){
+	for(let ix=-2;ix<=2;ix++){
+	for(let iy=-2;iy<=2;iy++){
+	const q=worldToScreen({
+	x:n.x+ix*P.W,
+	y:n.y+iy*P.H
+	});
+
+	const d=Math.hypot(q.x-sx,q.y-sy);
+
+	if(d<n.r+5&&d<bestDistance){
+	best={type:"node",id:n.id};
+	bestDistance=d;
+	}
+	}
+	}
+	}
+
+	if(best)return best;
+
+	for(const e of edges){
+	const a=getNode(e.a);
+	if(!a)continue;
+
+	for(let ix=-2;ix<=2;ix++){
+	for(let iy=-2;iy<=2;iy++){
+	const p0=worldToScreen({
+	x:a.x+ix*P.W,y:a.y+iy*P.H
+	});
+	const p1=worldToScreen({
+	x:a.x+e.dx+ix*P.W,
+	y:a.y+e.dy+iy*P.H
+	});
+
+	const dx=p1.x-p0.x,dy=p1.y-p0.y;
+	const t=clamp(
+	((sx-p0.x)*dx+(sy-p0.y)*dy)/(dx*dx+dy*dy||1),
+	0,1
+	);
+
+	const d=Math.hypot(
+	sx-(p0.x+t*dx),
+	sy-(p0.y+t*dy)
+	);
+
+	if(d<5&&d<bestDistance){
+	best={type:"edge",id:e.id};
+	bestDistance=d;
+	}
+	}
+	}
+	}
+
+	return best;
+}
+
+// ============================================================
+// POINTER AND GRAVITY INPUT
+// ============================================================
+function pointerPosition(ev){
+	const r=canvas.getBoundingClientRect();
+	return {x:ev.clientX-r.left,y:ev.clientY-r.top};
+}
+
+function updateGravity(p){
+	const x=Wpx-85,y=85;
+	const dx=p.x-x,dy=p.y-y;
+	const d=Math.hypot(dx,dy);
+
+	const angle=Math.atan2(dx,-dy);
+	const s=clamp(
+	(d-P.controlDead)/(P.controlMax-P.controlDead),
+	0,1
+	);
+
+	gravity={
+	x:Math.sin(angle),
+	y:-Math.cos(angle),
+	s
+	};
+
+	document.getElementById("angle").textContent=
+	((Math.atan2(gravity.x,-gravity.y)*180/Math.PI+360)%360).toFixed(1)+"°";
+
+	document.getElementById("inclination").textContent=
+	(s*100).toFixed(1)+"%";
+}
+
+function canvasPointerSetup(){
+	canvas.addEventListener("pointerdown",ev=>{
+	const p=pointerPosition(ev);
+
+	const dial={x:Wpx-85,y:85};
+
+	if(Math.hypot(p.x-dial.x,p.y-dial.y)<65){
+	gravityDragging=true;
+	updateGravity(p);
+	canvas.setPointerCapture(ev.pointerId);
+	return;
+	}
+
+	if(ev.ctrlKey){
+	const w=screenToWorld(p.x,p.y);
+	drawState={last:w,previousPlaced:w,carry:0};
+	canvas.setPointerCapture(ev.pointerId);
+	return;
+	}
+
+	const h=hitTest(p.x,p.y);
+	selected=h?.type==="node"?h.id:null;
+	updatePanels();
+	draw();
+	});
+
+	canvas.addEventListener("pointermove",ev=>{
+	const p=pointerPosition(ev);
+
+	if(gravityDragging){
+	updateGravity(p);
+	return;
+	}
+
+	if(drawState){
+	addDrawPoint(screenToWorld(p.x,p.y));
+	return;
+	}
+
+	const h=hitTest(p.x,p.y);
+	hover=h?{...h,sx:p.x,sy:p.y}:null;
+	});
+
+	canvas.addEventListener("pointerup",ev=>{
+	if(drawState){
+	const p=pointerPosition(ev);
+	finishDrawing(screenToWorld(p.x,p.y));
+	}
+	gravityDragging=false;
+	});
+
+	canvas.addEventListener("pointercancel",()=>{
+	drawState=null;
+	gravityDragging=false;
+	});
+
+	canvas.addEventListener("wheel",ev=>{
+	if(!ev.shiftKey||!selected)return;
+
+	const p=pointerPosition(ev);
+	const h=hitTest(p.x,p.y);
+
+	if(!h||h.type!=="node"||h.id!==selected)return;
+
+	ev.preventDefault();
+
+	const n=getNode(selected);
+	const minRadius=Math.sqrt(n.water/(Math.PI*P.maxDepth));
+
+	n.r=Math.max(
+	minRadius,
+	n.r+(ev.deltaY<0?1:-1)
+	);
+
+	updatePanels();
+	},{passive:false});
+}
+
+// ============================================================
+// CONTROLS
+// ============================================================
+document.getElementById("pause").onclick=()=>{
+	running=!running;
+	document.getElementById("pause").textContent=
+	running?"Pause":"Resume";
+};
+
+document.getElementById("reset").onclick=()=>{
+	loadScene(document.getElementById("scene").value);
+};
+
+document.getElementById("inject").onclick=()=>{
+	if(!nodes.length)return;
+
+	const n=nodes[Math.floor(Math.random()*nodes.length)];
+	const requested=Math.max(
+	0,Number(document.getElementById("amount").value)||0
+	);
+
+	const added=Math.min(
+	requested,
+	Math.max(0,capacity(n)-n.water)
+	);
+
+	n.water+=added;
+	injected+=added;
+
+	updatePanels();
+
+	alert(
+	`Injected ${added.toFixed(4)} px³ into node ${n.id}.\n`+
+	`Unaccepted amount: ${(requested-added).toFixed(4)} px³.`
+	);
+};
+
+document.getElementById("speed").oninput=e=>{
+	document.getElementById("speedVal").textContent=
+	Number(e.target.value).toFixed(1)+"×";
+};
+
+document.getElementById("scene").onchange=e=>{
+	loadScene(e.target.value);
+};
+
+document.getElementById("rotate").onchange=e=>{
+	rotation=e.target.checked;
+};
+
+document.getElementById("spacing").onchange=e=>{
+	P.spacing=clamp(Number(e.target.value)||30,5,100);
+};
+
+document.getElementById("slope").onchange=e=>{
+	P.slope=Math.max(0,Number(e.target.value)||0);
+};
+
+document.getElementById("resistance").onchange=e=>{
+	P.resistance=Math.max(.000001,Number(e.target.value)||.0006);
+};
+
+document.getElementById("adaptive").onchange=()=>{
+	// Adaptive snapping is not implemented in this version.
+};
+
+document.getElementById("diagnostics").onchange=updatePanels;
+
+// ============================================================
+// DIAGNOSTICS
+// ============================================================
+function updatePanels(){
+	const total=totalWater();
+	const error=total-initialWater-injected+removed;
+
+	const values=[
+	["Current water",total.toFixed(5)],
+	["Initial water",initialWater.toFixed(5)],
+	["Injected",injected.toFixed(5)],
+	["Removed",removed.toFixed(5)],
+	["Conservation error",error.toExponential(3)],
+	["Maximum water",maxWater.toFixed(5)],
+	["Nodes",nodes.length],
+	["Segments",edges.length],
+	["Timesteps",steps],
+	["Capacity violations",capacityViolations],
+	["Negative water violations",negativeViolations]
+	];
+
+	document.getElementById("metrics").innerHTML=
+	values.map(v=>
+	`<div class="metric"><span>${v[0]}</span><span>${v[1]}</span></div>`
+	).join("");
+
+	const n=getNode(selected);
+
+	document.getElementById("selected").textContent=n?
+	`Node ${n.id}
+Water: ${n.water.toFixed(4)}
+Capacity: ${capacity(n).toFixed(4)}
+Fill: ${(100*n.water/capacity(n)).toFixed(2)}%`
+	:"None";
+
+	document.getElementById("gravityInfo").textContent=
+	`Direction: ${
+	((Math.atan2(gravity.x,-gravity.y)*180/Math.PI+360)%360).toFixed(1)
+	}°
+Inclination: ${(gravity.s*100).toFixed(1)}%`;
+
+	document.getElementById("stats").style.display=
+	document.getElementById("diagnostics").checked?"block":"none";
+}
+
+// ============================================================
+// FIXED TIMESTEP LOOP
+// ============================================================
+function frame(time){
+	if(!lastTime)lastTime=time;
+
+	const elapsed=Math.min((time-lastTime)/1000,.25);
+	lastTime=time;
+
+	const speed=Number(document.getElementById("speed").value);
+
+	if(running){
+	accumulator+=elapsed*speed;
+
+	let count=0;
+
+	while(accumulator>=P.dt&&count<P.maxSteps){
+	simulateOneStep();
+	accumulator-=P.dt;
+	count++;
+	}
+
+	if(count===P.maxSteps){
+	accumulator=Math.min(accumulator,P.dt*P.maxSteps);
+	}
+	}
+
+	particlesTime+=elapsed;
+
+	draw();
+	updatePanels();
+
+	requestAnimationFrame(frame);
+}
+
+// ============================================================
+// INITIALIZATION
+// ============================================================
+function init(){
+	canvas=document.getElementById("canvas");
+	ctx=canvas.getContext("2d");
+	wrap=document.getElementById("wrap");
+	tip=document.getElementById("tip");
+
+	// Register input AFTER canvas initialization.
+	canvasPointerSetup();
+
+	resize();
+	window.addEventListener("resize",resize);
+
+	sceneA();
+	updatePanels();
+
+	requestAnimationFrame(frame);
+}
+
+init();
+</script>
+</body>
+</html>
