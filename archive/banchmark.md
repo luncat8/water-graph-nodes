@@ -1,0 +1,2 @@
+node storage remains the fast default. Pipe/segment mode is better for distributed channel storage and free-surface visualization, but is substantially slower.
+Final local benchmark ratios, segment vs node: 51×, 268×, and 304× on the three tested grids.
