@@ -208,9 +208,9 @@ In `experiments/test.js`:
   monotone over `[hLo, hHi]` and reaches `D` at `hHi`.
 - Pipe-mode conservation over 5000 steps on a mixed graph: error < 1e-6, zero
   violations, `0 ≤ water ≤ cap` throughout.
-- Junction stability: a star of four equal pipes (`len = 10`) with one pipe
-  full, run 2000 steps: every segment head stays within the initial
-  `[min, max]` range (no overshoot) and conservation holds.
+- Junction stability: a flat star of four equal pipes (`len = 10`) with one
+  pipe full, run 2000 steps: each arm's head at the junction moves monotonically
+  toward equilibrium every step (no overshoot), and conservation holds.
 - Iteration-order invariance: reversed and shuffled segment order give waters
   within 1e-6 after 120 steps.
 - Endpoint reversal: swapped endpoints and negated displacement give the same
