@@ -14,7 +14,8 @@ gravity, wrapping, tiles and rotation are shared unchanged.
 
 - `config.js` — `segMode = false`, `segW = 8`.
 - `gravity.js` — `elevAt(x, y)`, the map virtual elevation used by tooltips and
-  by the pipe surface render.
+  by the pipe surface render (`ui.js` currently computes elevation inline; it
+  moves to `elevAt`).
 - `graph.js` — segment storage fields and derived values (`w`, `cap`, `water`,
   `h`, `headA`, `headB`, `qA`, `qB`, `actRate`), `resizeSeg`, `nodeDrawR`,
   `refreshSegDerived`.
@@ -91,9 +92,12 @@ Adjacency is rebuilt each step into preallocated flat buffers
 allocation. One step:
 
 1. **Derive.** For every segment: `segSolveH` from the previous `water`.
-2. **Propose.** For every node, for every unordered pair of incident segments
-   `(i, j)`: `c = 1/(R_i + R_j)`, `p = c · (headAt(i,n) - headAt(j,n)) · dt`,
+2. **Propose.** For every node `n` of degree `k ≥ 2`, for every unordered pair
+   of incident segments `(i, j)`:
+   `c = 1/((R_i + R_j) · (k - 1))`, `p = c · (headAt(i,n) - headAt(j,n)) · dt`,
    positive = i → j. `headAt(s, n) = s.na === n ? s.headA : s.headB`.
+   The `(k - 1)` factor keeps the junction-local relaxation degree-independent
+   (see Stability).
 3. **Limit.** Per segment over all its pairs: `outTot = Σ max(0,p)`,
    `inTot = Σ max(0,-p)`; `outScale = min(1, water/outTot)`,
    `inScale = min(1, (cap - water)/inTot)`.
@@ -108,8 +112,12 @@ water changes only through injection/removal. A segment can receive and send
 in the same step; freed capacity is not reused (same strict rule as node
 mode).
 
-Stability: for two equal segments at a junction the depth difference decays at
-`1/(baseRes · len²)`, so `dt/(baseRes · len²) < 1` is over-damped. Defaults:
+Stability: let `x = dt/(baseRes · len²)`. With the `(k - 1)` normalization, a
+junction of `k` equal pipes relaxes its head modes by the complete-graph
+Laplacian eigenvalue `k/(k-1)`, so each mode's per-step factor is
+`1 - (k/(k-1)) · x/2`, which lies in `[1 - x, 1 - x/2)`. Monotone, non-overshooting
+decay therefore holds for every junction degree when `x < 1`. (Without the
+normalization a degree-4 junction would need `x < 0.5`.) Defaults:
 `len = 30` → 0.031, `len = 10` → 0.28, `len = 5` → 1.11. Pieces shorter than
 `sqrt(dt/baseRes) ≈ 5.3 px` are under-damped; the proportional limiting keeps
 them bounded, and drawing spacing plus `mergeTol` keeps pieces above that in
@@ -195,6 +203,9 @@ In `experiments/test.js`:
   monotone over `[hLo, hHi]` and reaches `D` at `hHi`.
 - Pipe-mode conservation over 5000 steps on a mixed graph: error < 1e-6, zero
   violations, `0 ≤ water ≤ cap` throughout.
+- Junction stability: a star of four equal pipes (`len = 10`) with one pipe
+  full, run 2000 steps: every segment head stays within the initial
+  `[min, max]` range (no overshoot) and conservation holds.
 - Iteration-order invariance: reversed and shuffled segment order give waters
   within 1e-6 after 120 steps.
 - Endpoint reversal: swapped endpoints and negated displacement give the same
