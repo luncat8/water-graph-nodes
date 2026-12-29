@@ -1,14 +1,18 @@
 // owns: pointer drawing/selection/wheel, stroke spacing
 // edit for: mouse maps/spacing
-const EDIT = { drawing: false, adaptive: false, lx: 0, ly: 0, px: 0, py: 0, distSince: 0, lastNode: null, wheelAcc: 0 };
+const EDIT = { drawing: false, adaptive: false, lx: 0, ly: 0, px: 0, py: 0, distSince: 0, lastNode: null, hits: [], wheelAcc: 0 };
 const SEL = { node: null, seg: null };
 const HOV = { node: null, seg: null, nx: 0, ny: 0 };
 const _p = { x: 0, y: 0 };
 const _snap = { found: false, x: 0, y: 0, cum: 0 };
+function noteHit(res) {
+	if (res.hit && EDIT.hits.indexOf(res.hit) < 0) EDIT.hits.push(res.hit);
+}
 function strokeBegin(x, y) {
 	EDIT.drawing = true;
 	EDIT.distSince = 0;
 	EDIT.wheelAcc = 0;
+	EDIT.hits.length = 0;
 	let node = nearestNodeAt(x, y, CFG.coincident);
 	if (!node) node = addNodeXY(x, y, CFG.nodeR);
 	nearXY(_p, node.x, node.y, x, y);
@@ -77,6 +81,7 @@ function strokeMove(x, y) {
 			placeY = cy + vy * adv;
 		}
 		const res = addDrawSeg(EDIT.lx, EDIT.ly, placeX, placeY, EDIT.lastNode);
+		noteHit(res);
 		EDIT.lastNode = res.node;
 		EDIT.lx = res.x;
 		EDIT.ly = res.y;
@@ -92,12 +97,15 @@ function strokeEnd(x, y) {
 	if (!EDIT.drawing) return;
 	if (Math.hypot(x - EDIT.lx, y - EDIT.ly) >= CFG.coincident) {
 		const res = addDrawSeg(EDIT.lx, EDIT.ly, x, y, EDIT.lastNode);
+		noteHit(res);
 		EDIT.lastNode = res.node;
 		EDIT.lx = res.x;
 		EDIT.ly = res.y;
 		SEL.node = res.node;
 		SEL.seg = null;
 	}
+	for (let i = 0; i < EDIT.hits.length; i++) relaxChainsAt(EDIT.hits[i]);
+	EDIT.hits.length = 0;
 	EDIT.drawing = false;
 	EDIT.distSince = 0;
 	EDIT.lastNode = null;

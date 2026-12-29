@@ -586,7 +586,24 @@ test("relax_keeps_nodes_on_path", () => {
 	assert.ok(j, "intersection node");
 	assert.strictEqual(A.degreeOf(j), 4);
 	approx(corner.x, 300, 1e-6, "corner stays on vertical arm");
-	approx(corner.y, 390.909, 0.01, "corner slides along path");
+	approx(corner.y, 386.4896, 0.01, "corner slides along path");
+	invariants();
+});
+
+test("relax_drawn_side_resets_at_crossing", () => {
+	fresh();
+	A.addDrawSeg(100, 300, 300, 300, A.addNodeXY(100, 300));
+	A.EDIT.adaptive = false;
+	A.strokeBegin(200, 200);
+	for (let y = 203; y < 400; y += 3) A.strokeMove(200, y);
+	A.strokeEnd(200, 400);
+	const j = nodeAt(200, 300);
+	assert.ok(j, "junction node");
+	const inc = A.GR.segs.filter((s) => s.na === j || s.nb === j);
+	assert.strictEqual(inc.length, 4, "junction has four incident segments");
+	for (const s of inc) {
+		assert.ok(s.len > 0.8 * A.CFG.L && s.len < 1.2 * A.CFG.L, "incident segment near average length, got " + s.len);
+	}
 	invariants();
 });
 

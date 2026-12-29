@@ -3,7 +3,7 @@
 const GR = { nodes: [], segs: [], nodeById: new Map(), segById: new Map(), nextNodeId: 1, nextSegId: 1 };
 const HITNODE = { node: null, x: 0, y: 0, dist: 0 };
 const HITSEG = { seg: null, x: 0, y: 0, dist: 0 };
-const DRAWRES = { node: null, x: 0, y: 0 };
+const DRAWRES = { node: null, x: 0, y: 0, hit: null };
 const _nnP = { x: 0, y: 0 };
 const _nsA = { x: 0, y: 0 };
 const _spA = { x: 0, y: 0 };
@@ -365,10 +365,12 @@ function considerPoint(px, py, node, seg, curX, curY, vx, vy, vlen2) {
 }
 function addDrawSeg(x1, y1, x2, y2, startNode) {
 	DRAWRES.node = null;
+	DRAWRES.hit = null;
 	let curNode = startNode || nearestNodeAt(x1, y1, CFG.coincident) || addNodeXY(x1, y1, CFG.nodeR);
 	nearXY(_ddA, curNode.x, curNode.y, x1, y1);
 	let curX = _ddA.x, curY = _ddA.y;
 	const ct = CFG.coincident * CFG.coincident;
+	let hitNode = null;
 	for (let iter = 0; iter < 10000; iter++) {
 		const vx = x2 - curX, vy = y2 - curY;
 		const vlen2 = vx * vx + vy * vy;
@@ -423,6 +425,7 @@ function addDrawSeg(x1, y1, x2, y2, startNode) {
 			const piece = addSegDisp(curNode, mid, pdx, pdy);
 			if (piece) subdivideSeg(piece);
 		}
+		hitNode = mid;
 		curX = _bX;
 		curY = _bY;
 		curNode = mid;
@@ -436,9 +439,11 @@ function addDrawSeg(x1, y1, x2, y2, startNode) {
 		const piece = addSegDisp(curNode, endNode, ex - _ddA.x, ey - _ddA.y);
 		if (piece) subdivideSeg(piece);
 	}
+	if (hitNode) relaxChainsAt(hitNode);
 	DRAWRES.node = endNode;
 	DRAWRES.x = ex;
 	DRAWRES.y = ey;
+	DRAWRES.hit = hitNode;
 	return DRAWRES;
 }
 if (typeof module !== "undefined") module.exports = { GR, HITNODE, HITSEG, DRAWRES, areaOf, addNodeXY, addSegDisp, findSegBetween, removeSeg, removeNode, clearGraph, resizeNode, refreshRes, nearestNodeAt, hitNodeAt, nearestSegAt, subdivideSeg, splitSegAt, mergeNodes, addDrawSeg, degreeOf, relaxChain, relaxChainsAt };
