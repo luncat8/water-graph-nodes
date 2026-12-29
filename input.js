@@ -1,9 +1,15 @@
 // owns: pointer drawing/selection/wheel, stroke spacing
-// edit for: mouse maps/spacing
+// edit for: mouse maps/spacing/pan-zoom gestures
 const EDIT = { drawing: false, adaptive: false, lx: 0, ly: 0, px: 0, py: 0, distSince: 0, lastNode: null, hits: [], wheelAcc: 0, startExisting: false, strokeId: 0, linkId: 0 };
 const SEL = { node: null, seg: null };
 const HOV = { node: null, seg: null, nx: 0, ny: 0 };
+const PAN = { active: false, id: -1, button: 0, sx: 0, sy: 0, lx: 0, ly: 0, moved: false };
+const PINCH = { active: false, dist: 0, mx: 0, my: 0 };
+const PTRS = new Map();
+const PANCLICK = 4;
 const _p = { x: 0, y: 0 };
+const _pa = { x: 0, y: 0 };
+const _pb = { x: 0, y: 0 };
 const _snap = { found: false, x: 0, y: 0, cum: 0 };
 function noteHit(res) {
 	if (res.hit && EDIT.hits.indexOf(res.hit) < 0) EDIT.hits.push(res.hit);
@@ -15,7 +21,8 @@ function strokeBegin(x, y) {
 	EDIT.hits.length = 0;
 	EDIT.strokeId++;
 	EDIT.linkId = 0;
-	const existing = hitNodeAt(x, y, CFG.coincident);
+	// picking pads are screen pixels at zoom 1; convert to world units so grab size stays constant on screen
+	const existing = hitNodeAt(x, y, CFG.coincident / VIEW.zoom);
 	let node = existing;
 	if (!node) node = addNodeXY(x, y, CFG.nodeR, EDIT.strokeId);
 	EDIT.startExisting = !!existing;
@@ -99,9 +106,10 @@ function strokeMove(x, y) {
 }
 function strokeEnd(x, y) {
 	if (!EDIT.drawing) return;
-	let endNode = hitNodeAt(x, y, CFG.coincident, EDIT.strokeId);
+	const pad = CFG.coincident / VIEW.zoom;
+	let endNode = hitNodeAt(x, y, pad, EDIT.strokeId);
 	const endExisting = !!endNode;
-	if (!endNode) endNode = hitNodeAt(x, y, CFG.coincident);
+	if (!endNode) endNode = hitNodeAt(x, y, pad);
 	const needsEnd = endNode && endNode !== EDIT.lastNode;
 	if (Math.hypot(x - EDIT.lx, y - EDIT.ly) >= CFG.coincident || needsEnd) {
 		const res = addDrawSeg(EDIT.lx, EDIT.ly, x, y, EDIT.lastNode, endNode, EDIT.strokeId);
@@ -127,7 +135,7 @@ function wheelResize(unit, step) {
 	else resizeNode(unit, unit.r + step);
 }
 function updateHover(x, y) {
-	HOV.node = hitNodeAt(x, y, 3);
+	HOV.node = hitNodeAt(x, y, 3 / VIEW.zoom);
 	HOV.nx = HITNODE.x;
 	HOV.ny = HITNODE.y;
 	if (HOV.node) {
@@ -135,7 +143,7 @@ function updateHover(x, y) {
 		return HOV.node;
 	}
 	const seg = nearestSegAt(x, y);
-	HOV.seg = seg && HITSEG.dist <= 6 ? seg : null;
+	HOV.seg = seg && HITSEG.dist <= 6 / VIEW.zoom ? seg : null;
 	HOV.nx = HITSEG.x;
 	HOV.ny = HITSEG.y;
 	return null;
@@ -155,56 +163,194 @@ function deleteSelection() {
 	SEL.seg = null;
 	return false;
 }
+function ptrDown(id, x, y) {
+	let p = PTRS.get(id);
+	if (!p) {
+		p = { x: x, y: y };
+		PTRS.set(id, p);
+	} else {
+		p.x = x;
+		p.y = y;
+	}
+	return p;
+}
+function ptrUp(id) {
+	PTRS.delete(id);
+	if (PTRS.size < 2) PINCH.active = false;
+}
+function panBegin(id, button, sx, sy) {
+	PAN.active = true;
+	PAN.id = id;
+	PAN.button = button;
+	PAN.sx = sx;
+	PAN.sy = sy;
+	PAN.lx = sx;
+	PAN.ly = sy;
+	PAN.moved = false;
+	return PAN;
+}
+// returns true once the press has travelled past the click threshold and applied a pan step
+function panMove(id, sx, sy) {
+	if (!PAN.active || PAN.id !== id) return false;
+	if (!PAN.moved && Math.hypot(sx - PAN.sx, sy - PAN.sy) <= PANCLICK) return false;
+	PAN.moved = true;
+	panBy(sx - PAN.lx, sy - PAN.ly);
+	PAN.lx = sx;
+	PAN.ly = sy;
+	return true;
+}
+// true only for a left press that never became a pan: a click, so the caller selects on release
+function panEnd(id) {
+	if (!PAN.active || PAN.id !== id) return false;
+	const click = !PAN.moved && PAN.button === 0;
+	PAN.active = false;
+	PAN.id = -1;
+	PAN.moved = false;
+	return click;
+}
+function firstTwoPtrs() {
+	_pa.x = 0; _pa.y = 0; _pb.x = 0; _pb.y = 0;
+	let n = 0;
+	const it = PTRS.values();
+	let step = it.next();
+	while (!step.done) {
+		if (n === 0) { _pa.x = step.value.x; _pa.y = step.value.y; }
+		else if (n === 1) { _pb.x = step.value.x; _pb.y = step.value.y; }
+		n++;
+		if (n >= 2) break;
+		step = it.next();
+	}
+	return n;
+}
+// first call with two pointers only anchors the gesture; later calls zoom about the moving midpoint
+function pinchSync() {
+	if (firstTwoPtrs() < 2) {
+		PINCH.active = false;
+		return false;
+	}
+	const dist = Math.hypot(_pb.x - _pa.x, _pb.y - _pa.y);
+	const mx = (_pa.x + _pb.x) * 0.5, my = (_pa.y + _pb.y) * 0.5;
+	if (!PINCH.active) {
+		PINCH.active = true;
+		PINCH.dist = dist;
+		PINCH.mx = mx;
+		PINCH.my = my;
+		return true;
+	}
+	if (dist > 0 && PINCH.dist > 0) zoomAt(PINCH.mx, PINCH.my, dist / PINCH.dist);
+	panBy(mx - PINCH.mx, my - PINCH.my);
+	PINCH.dist = dist;
+	PINCH.mx = mx;
+	PINCH.my = my;
+	return true;
+}
 function initInput() {
 	if (typeof document === "undefined") return;
 	const cvs = $("c");
+	const hideTip = () => { if (typeof uiHideTip === "function") uiHideTip(); };
+	const selectAt = (e, x, y) => {
+		updateHover(x, y);
+		SEL.node = HOV.node;
+		SEL.seg = HOV.node ? null : HOV.seg;
+		if (typeof uiHoverTip === "function") uiHoverTip(e.clientX, e.clientY);
+	};
+	cvs.addEventListener("contextmenu", (e) => e.preventDefault());
 	cvs.addEventListener("pointerdown", (e) => {
 		const r = cvs.getBoundingClientRect();
-		screenToWorld(e.clientX - r.left, e.clientY - r.top, _p);
-		const x = _p.x, y = _p.y;
-		if (e.ctrlKey) {
-			strokeBegin(x, y);
-			cvs.setPointerCapture(e.pointerId);
-			if (typeof uiHideTip === "function") uiHideTip();
-		} else if (e.button === 0) {
-			updateHover(x, y);
-			SEL.node = HOV.node;
-			SEL.seg = HOV.node ? null : HOV.seg;
-			if (typeof uiHoverTip === "function") uiHoverTip(e.clientX, e.clientY);
+		const sx = e.clientX - r.left, sy = e.clientY - r.top;
+		ptrDown(e.pointerId, sx, sy);
+		if (PTRS.size >= 2) {
+			if (EDIT.drawing) {
+				strokeEnd(EDIT.px, EDIT.py);
+				EDIT.drawing = false;
+			}
+			PAN.active = false;
+			PAN.id = -1;
+			pinchSync();
+			try { cvs.setPointerCapture(e.pointerId); } catch (err) {}
+			hideTip();
+			return;
+		}
+		screenToWorld(sx, sy, _p);
+		if ((e.ctrlKey || e.metaKey) && e.button === 0) {
+			strokeBegin(_p.x, _p.y);
+			try { cvs.setPointerCapture(e.pointerId); } catch (err) {}
+			hideTip();
+		} else {
+			panBegin(e.pointerId, e.button, sx, sy);
+			try { cvs.setPointerCapture(e.pointerId); } catch (err) {}
 		}
 	});
 	cvs.addEventListener("pointermove", (e) => {
 		const r = cvs.getBoundingClientRect();
-		screenToWorld(e.clientX - r.left, e.clientY - r.top, _p);
-		const x = _p.x, y = _p.y;
-		if (EDIT.drawing) strokeMove(x, y);
-		else {
-			updateHover(x, y);
-			if (typeof uiHoverTip === "function") uiHoverTip(e.clientX, e.clientY);
+		const sx = e.clientX - r.left, sy = e.clientY - r.top;
+		if (PTRS.has(e.pointerId) || e.buttons) ptrDown(e.pointerId, sx, sy);
+		if (PTRS.size >= 2) {
+			pinchSync();
+			hideTip();
+			return;
 		}
+		if (EDIT.drawing) {
+			screenToWorld(sx, sy, _p);
+			strokeMove(_p.x, _p.y);
+			return;
+		}
+		if (PAN.active) {
+			if (panMove(e.pointerId, sx, sy)) hideTip();
+			return;
+		}
+		screenToWorld(sx, sy, _p);
+		updateHover(_p.x, _p.y);
+		if (typeof uiHoverTip === "function") uiHoverTip(e.clientX, e.clientY);
 	});
 	cvs.addEventListener("pointerup", (e) => {
-		if (!EDIT.drawing) return;
-		const r = cvs.getBoundingClientRect();
-		screenToWorld(e.clientX - r.left, e.clientY - r.top, _p);
-		strokeEnd(_p.x, _p.y);
+		const wasDrawing = EDIT.drawing;
+		const click = !wasDrawing && panEnd(e.pointerId);
+		ptrUp(e.pointerId);
+		if (wasDrawing) {
+			const r = cvs.getBoundingClientRect();
+			screenToWorld(e.clientX - r.left, e.clientY - r.top, _p);
+			strokeEnd(_p.x, _p.y);
+			return;
+		}
+		if (click && PTRS.size === 0) {
+			const r = cvs.getBoundingClientRect();
+			screenToWorld(e.clientX - r.left, e.clientY - r.top, _p);
+			selectAt(e, _p.x, _p.y);
+		}
+	});
+	cvs.addEventListener("pointercancel", (e) => {
+		panEnd(e.pointerId);
+		ptrUp(e.pointerId);
+		if (EDIT.drawing) strokeEnd(EDIT.px, EDIT.py);
 	});
 	cvs.addEventListener("pointerleave", () => {
+		if (PTRS.size > 0) return;
 		HOV.node = null;
 		HOV.seg = null;
-		if (typeof uiHideTip === "function") uiHideTip();
+		hideTip();
 	});
+	cvs.addEventListener("dblclick", () => resetView());
 	cvs.addEventListener("wheel", (e) => {
-		if (!e.shiftKey) return;
 		const r = cvs.getBoundingClientRect();
-		screenToWorld(e.clientX - r.left, e.clientY - r.top, _p);
-		updateHover(_p.x, _p.y);
-		const unit = CFG.segMode ? (HOV.seg || SEL.seg) : (HOV.node || SEL.node);
-		if (!unit) return;
+		const sx = e.clientX - r.left, sy = e.clientY - r.top;
+		if (e.shiftKey) {
+			screenToWorld(sx, sy, _p);
+			updateHover(_p.x, _p.y);
+			const unit = CFG.segMode ? (HOV.seg || SEL.seg) : (HOV.node || SEL.node);
+			if (!unit) return;
+			e.preventDefault();
+			EDIT.wheelAcc += e.deltaY !== 0 ? e.deltaY : e.deltaX; // shift+wheel arrives on the x axis in some browsers
+			while (EDIT.wheelAcc <= -40) { wheelResize(unit, 1); EDIT.wheelAcc += 40; }
+			while (EDIT.wheelAcc >= 40) { wheelResize(unit, -1); EDIT.wheelAcc -= 40; }
+			return;
+		}
+		if (EDIT.drawing) return;
 		e.preventDefault();
-		EDIT.wheelAcc += e.deltaY !== 0 ? e.deltaY : e.deltaX; // shift+wheel arrives on the x axis in some browsers
-		while (EDIT.wheelAcc <= -40) { wheelResize(unit, 1); EDIT.wheelAcc += 40; }
-		while (EDIT.wheelAcc >= 40) { wheelResize(unit, -1); EDIT.wheelAcc -= 40; }
+		const d = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
+		if (!d) return;
+		// trackpad pinch arrives as ctrl+wheel with small deltas, so it gets a steeper rate; the clamp caps notch/trackpad spikes
+		zoomAt(sx, sy, clamp(Math.exp(-d * (e.ctrlKey ? 0.008 : 0.0015)), 0.8, 1.25));
 	}, { passive: false });
 	window.addEventListener("keydown", (e) => {
 		const tag = e.target && e.target.tagName;
@@ -218,6 +364,24 @@ function initInput() {
 		} else if (e.key === "Escape") {
 			SEL.node = null;
 			SEL.seg = null;
+		} else if (e.key === "Home" || e.key === "0") {
+			resetView();
+		} else if (e.key === "+" || e.key === "=") {
+			zoomAt(VIEW.cw * 0.5, VIEW.ch * 0.5, 1.25);
+		} else if (e.key === "-" || e.key === "_") {
+			zoomAt(VIEW.cw * 0.5, VIEW.ch * 0.5, 0.8);
+		} else if (e.key === "ArrowLeft") {
+			panBy(60, 0);
+			e.preventDefault();
+		} else if (e.key === "ArrowRight") {
+			panBy(-60, 0);
+			e.preventDefault();
+		} else if (e.key === "ArrowUp") {
+			panBy(0, 60);
+			e.preventDefault();
+		} else if (e.key === "ArrowDown") {
+			panBy(0, -60);
+			e.preventDefault();
 		}
 	});
 }

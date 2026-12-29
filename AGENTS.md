@@ -147,7 +147,7 @@ if user select or ask to stop: end the job with a next step suggestion (prompt t
 
 [rewritten each phase, never accumulated. only constraints that matter right now. delete lines that stopped mattering.]
 
-plan-0.5-draw-solver-audit: implementation and benchmark complete; browser visual pass remains. plans committed separately before code.
+plan-0.6-zoom-pan-flow: implementation and tests complete; browser visual pass remains.
 
 if something is not clear or you have better idea than draft - ask user with few variants, do not guess what user mean.
 

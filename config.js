@@ -21,6 +21,12 @@ const CFG = {
 	injectAmt: 200,
 	segMode: false,
 	showFreeSurface: true,
-	segW: 8
+	segW: 8,
+	showArrows: true,
+	showParticles: true,
+	pipeShowArrows: false,
+	pipeShowParticles: false,
+	zoomMin: 0.25,
+	zoomMax: 8
 };
 if (typeof module !== "undefined") module.exports = { CFG };

@@ -1,10 +1,12 @@
 // owns: canvas drawing and screen<->world transform
 // edit for: tiles/particles/fill
-const VIEW = { rotate: false, cw: 1280, ch: 800, dpr: 1, phi: 0, cos: 1, sin: 0 };
+const VIEW = { rotate: false, cw: 1280, ch: 800, dpr: 1, phi: 0, cos: 1, sin: 0, zoom: 1, panX: 0, panY: 0 };
 const FLOW_IDLE = "#41506b";
 const FLOW_POS = ["#3f7fbf", "#57c8ff", "#d6f3ff"];
 const FLOW_NEG = ["#c98a3f", "#ffb35c", "#ffe3b3"];
 const _w2s = { x: 0, y: 0 };
+const _vc = { x: 0, y: 0 };
+const _zw = { x: 0, y: 0 };
 let cv = null, ctx = null, _lastTs = 0, _frameNo = 0;
 function setRotate(on) {
 	VIEW.rotate = !!on;
@@ -33,15 +35,44 @@ function updatePhi() {
 }
 function worldToScreen(x, y, out) {
 	const rx = x - CFG.W * 0.5, ry = y - CFG.H * 0.5;
-	out.x = VIEW.cw * 0.5 + VIEW.cos * rx - VIEW.sin * ry;
-	out.y = VIEW.ch * 0.5 + VIEW.sin * rx + VIEW.cos * ry;
+	out.x = VIEW.cw * 0.5 + VIEW.panX + VIEW.zoom * (VIEW.cos * rx - VIEW.sin * ry);
+	out.y = VIEW.ch * 0.5 + VIEW.panY + VIEW.zoom * (VIEW.sin * rx + VIEW.cos * ry);
 	return out;
 }
 function screenToWorld(x, y, out) {
-	const rx = x - VIEW.cw * 0.5, ry = y - VIEW.ch * 0.5;
+	const rx = (x - VIEW.cw * 0.5 - VIEW.panX) / VIEW.zoom, ry = (y - VIEW.ch * 0.5 - VIEW.panY) / VIEW.zoom;
 	out.x = VIEW.cos * rx + VIEW.sin * ry + CFG.W * 0.5;
 	out.y = -VIEW.sin * rx + VIEW.cos * ry + CFG.H * 0.5;
 	return out;
+}
+// pan is a screen-space offset, so drag deltas apply as-is at any zoom or rotation
+function panBy(dx, dy) {
+	VIEW.panX += dx;
+	VIEW.panY += dy;
+	return VIEW;
+}
+function resetView() {
+	VIEW.zoom = 1;
+	VIEW.panX = 0;
+	VIEW.panY = 0;
+	return VIEW;
+}
+// keeps the world point under (sx, sy) pinned to that screen point across the zoom change
+function zoomAt(sx, sy, factor) {
+	if (!(factor > 0) || !isFinite(factor)) return VIEW.zoom;
+	screenToWorld(sx, sy, _zw);
+	VIEW.zoom = clamp(VIEW.zoom * factor, CFG.zoomMin, CFG.zoomMax);
+	const rx = _zw.x - CFG.W * 0.5, ry = _zw.y - CFG.H * 0.5;
+	VIEW.panX = sx - VIEW.cw * 0.5 - VIEW.zoom * (VIEW.cos * rx - VIEW.sin * ry);
+	VIEW.panY = sy - VIEW.ch * 0.5 - VIEW.zoom * (VIEW.sin * rx + VIEW.cos * ry);
+	return VIEW.zoom;
+}
+// flow chrome defaults differ per solver: off in pipe mode unless the user opted in there
+function flowArrowsOn() {
+	return CFG.segMode ? CFG.pipeShowArrows : CFG.showArrows;
+}
+function flowParticlesOn() {
+	return CFG.segMode ? CFG.pipeShowParticles : CFG.showParticles;
 }
 function validateSel() {
 	if (typeof SEL === "undefined") return;
@@ -49,7 +80,7 @@ function validateSel() {
 	if (SEL.seg && GR.segById.get(SEL.seg.id) !== SEL.seg) SEL.seg = null;
 }
 function updateParticles(dt) {
-	if (!(dt > 0)) return;
+	if (!(dt > 0) || !flowParticlesOn()) return;
 	for (let i = 0; i < GR.segs.length; i++) {
 		const s = GR.segs[i];
 		const rate = s.actRate;
@@ -81,7 +112,8 @@ function strokeLine(x1, y1, x2, y2, color, width) {
 }
 // Clip the water half-plane to the pipe band; its boundary is the free surface.
 function drawPipe(s, x1, y1, x2, y2, emphasized, downX, downY, downAngle) {
-	const width = s.w + (emphasized ? 4 : 0);
+	// pipe band and surface offset are world geometry, so they scale with zoom; hairlines stay screen-constant elsewhere
+	const width = (s.w + (emphasized ? 4 : 0)) * VIEW.zoom;
 	ctx.lineCap = "butt";
 	strokeLine(x1, y1, x2, y2, "#1b2a40", width);
 	if (!(s.water > 0)) return;
@@ -104,7 +136,7 @@ function drawPipe(s, x1, y1, x2, y2, emphasized, downX, downY, downAngle) {
 	if (full) ctx.fill();
 	// Flat gravity has no gradient; depth becomes the visual surface offset.
 	const gradient = GRAV.s * CFG.slopeK;
-	const surfaceOffset = gradient > 0 ? s.h / gradient : s.h;
+	const surfaceOffset = (gradient > 0 ? s.h / gradient : s.h) * VIEW.zoom;
 	const anchorX = x1 - downX * surfaceOffset;
 	const anchorY = y1 - downY * surfaceOffset;
 	const reach = len + Math.hypot(VIEW.cw, VIEW.ch) + Math.abs(surfaceOffset) + width + 20;
@@ -137,11 +169,14 @@ function draw() {
 	const downX = VIEW.cos * effDx - VIEW.sin * effDy;
 	const downY = VIEW.sin * effDx + VIEW.cos * effDy;
 	const downAngle = Math.atan2(-downX, downY);
-	const reach = Math.hypot(VIEW.cw, VIEW.ch) * 0.5;
-	const kx0 = Math.floor((CFG.W * 0.5 - reach) / CFG.W);
-	const kx1 = Math.floor((CFG.W * 0.5 + reach) / CFG.W);
-	const ky0 = Math.floor((CFG.H * 0.5 - reach) / CFG.H);
-	const ky1 = Math.floor((CFG.H * 0.5 + reach) / CFG.H);
+	// visible world is a screen-diagonal disc around the camera centre, in world units
+	screenToWorld(VIEW.cw * 0.5, VIEW.ch * 0.5, _vc);
+	const reach = Math.hypot(VIEW.cw, VIEW.ch) * 0.5 / VIEW.zoom;
+	const kx0 = Math.floor((_vc.x - reach) / CFG.W);
+	const kx1 = Math.floor((_vc.x + reach) / CFG.W);
+	const ky0 = Math.floor((_vc.y - reach) / CFG.H);
+	const ky1 = Math.floor((_vc.y + reach) / CFG.H);
+	const arrowsOn = flowArrowsOn(), particlesOn = flowParticlesOn();
 	for (let ky = ky0; ky <= ky1; ky++) {
 		for (let kx = kx0; kx <= kx1; kx++) {
 			const tx = kx * CFG.W, ty = ky * CFG.H;
@@ -162,14 +197,15 @@ function draw() {
 				const sx1 = _w2s.x, sy1 = _w2s.y;
 				worldToScreen(ax + s.dx, ay + s.dy, _w2s);
 				const sx2 = _w2s.x, sy2 = _w2s.y;
-				if ((sx1 < -60 && sx2 < -60) || (sx1 > VIEW.cw + 60 && sx2 > VIEW.cw + 60) || (sy1 < -60 && sy2 < -60) || (sy1 > VIEW.ch + 60 && sy2 > VIEW.ch + 60)) continue;
+				const cull = 60 + (CFG.segMode ? s.w * VIEW.zoom * 0.5 : 0);
+				if ((sx1 < -cull && sx2 < -cull) || (sx1 > VIEW.cw + cull && sx2 > VIEW.cw + cull) || (sy1 < -cull && sy2 < -cull) || (sy1 > VIEW.ch + cull && sy2 > VIEW.ch + cull)) continue;
 				const emphasized = linkId !== 0 && s.strokeId === linkId;
-				if (emphasized) strokeLine(sx1, sy1, sx2, sy2, "rgba(87,200,255,0.28)", (CFG.segMode ? s.w : 2) + 10);
+				if (emphasized) strokeLine(sx1, sy1, sx2, sy2, "rgba(87,200,255,0.28)", (CFG.segMode ? s.w * VIEW.zoom : 2) + 10);
 				if (CFG.segMode) drawPipe(s, sx1, sy1, sx2, sy2, emphasized, downX, downY, downAngle);
 				else strokeLine(sx1, sy1, sx2, sy2, segColor(s.actRate), emphasized ? 6 : 2);
 				if (typeof SEL !== "undefined" && SEL.seg === s) strokeLine(sx1, sy1, sx2, sy2, "#ffd75c", 5);
 				if (typeof HOV !== "undefined" && HOV.seg === s) strokeLine(sx1, sy1, sx2, sy2, "#ffffff", 4);
-				if (Math.abs(s.actRate) > 1e-7) {
+				if (arrowsOn && Math.abs(s.actRate) > 1e-7) {
 					let ang = Math.atan2(sy2 - sy1, sx2 - sx1);
 					if (s.actRate < 0) ang += Math.PI;
 					ctx.save();
@@ -185,7 +221,7 @@ function draw() {
 					ctx.restore();
 				}
 				const rate = Math.abs(s.actRate);
-				if (rate > 1e-7) {
+				if (particlesOn && rate > 1e-7) {
 					const count = 1 + Math.min(3, Math.floor(rate / 800));
 					ctx.fillStyle = "#dff4ff";
 					for (let j = 0; j < count; j++) {
@@ -201,7 +237,7 @@ function draw() {
 			}
 			for (let i = 0; i < GR.nodes.length; i++) {
 				const n = GR.nodes[i];
-				const R = nodeDrawR(n);
+				const R = nodeDrawR(n) * VIEW.zoom;
 				worldToScreen(n.x + tx, n.y + ty, _w2s);
 				const sx = _w2s.x, sy = _w2s.y;
 				if (sx < -R - 40 || sx > VIEW.cw + R + 40 || sy < -R - 40 || sy > VIEW.ch + R + 40) continue;
@@ -266,4 +302,4 @@ function startLoop() {
 	_lastTs = 0;
 	requestAnimationFrame(frameLoop);
 }
-if (typeof module !== "undefined") module.exports = { VIEW, initRender, resizeView, setRotate, updatePhi, worldToScreen, screenToWorld, updateParticles, draw, startLoop };
+if (typeof module !== "undefined") module.exports = { VIEW, initRender, resizeView, setRotate, updatePhi, worldToScreen, screenToWorld, panBy, resetView, zoomAt, flowArrowsOn, flowParticlesOn, updateParticles, draw, startLoop };

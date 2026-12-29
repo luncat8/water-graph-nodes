@@ -12,7 +12,7 @@ sandbox.globalThis = sandbox;
 vm.createContext(sandbox);
 for (const src of srcs) vm.runInContext(fs.readFileSync(path.join(root, src), "utf8"), sandbox, { filename: src });
 const ev = (c) => vm.runInContext(c, sandbox);
-const A = ev("({CFG,GR,GRAV,SIM,EDIT,SEL,HOV,VIEW,HIT,segSegHit,addNodeXY,addSegDisp,findSegBetween,clearGraph,mergeNodes,removeNode,degreeOf,relaxChainsAt,resizeNode,refreshRes,nearestNodeAt,addDrawSeg,setGravity,setGravityVec,dropOf,loadScene,serializeGraph,restoreGraph,saveGraph,simStep,simAdvance,simResetTotals,totalWater,fillTotals,injectTo,injectRandom,drainNode,setRotate,worldToScreen,screenToWorld,strokeBegin,strokeMove,strokeEnd,updateHover,deleteSelection,nodeTipText,segTipText,segColor,uiSyncGravity,segSolveH,segWaterAt,segDepthMean,resizeSeg,nodeDrawR,refreshDrawRadii,switchSegMode,addWaterAt,nodeStorage,buildAdjacency,draw})");
+const A = ev("({CFG,GR,GRAV,SIM,EDIT,SEL,HOV,VIEW,PAN,PINCH,PTRS,HIT,segSegHit,addNodeXY,addSegDisp,findSegBetween,clearGraph,mergeNodes,removeNode,degreeOf,relaxChainsAt,resizeNode,refreshRes,nearestNodeAt,addDrawSeg,setGravity,setGravityVec,dropOf,loadScene,serializeGraph,restoreGraph,saveGraph,simStep,simAdvance,simResetTotals,totalWater,fillTotals,injectTo,injectRandom,drainNode,setRotate,worldToScreen,screenToWorld,panBy,resetView,zoomAt,flowArrowsOn,flowParticlesOn,panBegin,panMove,panEnd,pinchSync,ptrDown,ptrUp,strokeBegin,strokeMove,strokeEnd,updateHover,deleteSelection,nodeTipText,segTipText,segColor,uiSyncGravity,segSolveH,segWaterAt,segDepthMean,resizeSeg,nodeDrawR,refreshDrawRadii,switchSegMode,addWaterAt,nodeStorage,buildAdjacency,draw})");
 let passed = 0, failed = 0;
 function test(name, fn) {
 	try { fn(); passed++; console.log("ok " + name); }
@@ -1002,7 +1002,7 @@ test("connection_render_halo_and_pipe_free_surface_toggle", () => {
 		stroke() { strokes.push([this.lineWidth, this.strokeStyle]); },
 		arc() {}, fill() { fills.push(this.fillStyle); }, save() {}, clip() {}, translate() {}, rotate() {}, restore() {}, fillText() {}
 	};
-	const oldView = { cw: A.VIEW.cw, ch: A.VIEW.ch, dpr: A.VIEW.dpr, rotate: A.VIEW.rotate };
+	const oldView = { cw: A.VIEW.cw, ch: A.VIEW.ch, dpr: A.VIEW.dpr, rotate: A.VIEW.rotate, zoom: A.VIEW.zoom, panX: A.VIEW.panX, panY: A.VIEW.panY };
 	sandbox.__renderCtx = ctx;
 	try {
 		ev("ctx = __renderCtx");
@@ -1010,6 +1010,7 @@ test("connection_render_halo_and_pipe_free_surface_toggle", () => {
 		A.VIEW.ch = 600;
 		A.VIEW.dpr = 1;
 		A.VIEW.rotate = false;
+		A.resetView();
 		for (const pipe of [false, true]) {
 			fresh();
 			A.CFG.segMode = pipe;
@@ -1044,7 +1045,207 @@ test("connection_render_halo_and_pipe_free_surface_toggle", () => {
 		A.VIEW.ch = oldView.ch;
 		A.VIEW.dpr = oldView.dpr;
 		A.VIEW.rotate = oldView.rotate;
+		A.VIEW.zoom = oldView.zoom;
+		A.VIEW.panX = oldView.panX;
+		A.VIEW.panY = oldView.panY;
 		fresh();
+	}
+});
+
+test("view_zoom_pan_roundtrip_cursor_anchor_and_clamp", () => {
+	const old = { zoom: A.VIEW.zoom, panX: A.VIEW.panX, panY: A.VIEW.panY, rotate: A.VIEW.rotate, cw: A.VIEW.cw, ch: A.VIEW.ch };
+	try {
+		A.VIEW.cw = 1280;
+		A.VIEW.ch = 800;
+		A.resetView();
+		A.setRotate(false);
+		ev("updatePhi()");
+		const before = {}, after = {}, out = {}, back = {};
+		A.screenToWorld(700, 300, before);
+		A.zoomAt(700, 300, 2);
+		assert.strictEqual(A.VIEW.zoom, 2, "zoom factor applied");
+		A.screenToWorld(700, 300, after);
+		approx(after.x, before.x, 1e-9, "cursor anchor x");
+		approx(after.y, before.y, 1e-9, "cursor anchor y");
+		A.panBy(37, -21);
+		A.worldToScreen(123, 456, out);
+		A.screenToWorld(out.x, out.y, back);
+		approx(back.x, 123, 1e-9, "zoomed+panned roundtrip x");
+		approx(back.y, 456, 1e-9, "zoomed+panned roundtrip y");
+		A.setGravity(90, 1);
+		A.setRotate(true);
+		ev("updatePhi()");
+		A.worldToScreen(500, 300, out);
+		A.screenToWorld(out.x, out.y, back);
+		approx(back.x, 500, 1e-9, "rotated zoomed roundtrip x");
+		approx(back.y, 300, 1e-9, "rotated zoomed roundtrip y");
+		A.zoomAt(640, 400, 1e9);
+		assert.strictEqual(A.VIEW.zoom, A.CFG.zoomMax, "zoom clamps high");
+		A.zoomAt(640, 400, 1e-9);
+		assert.strictEqual(A.VIEW.zoom, A.CFG.zoomMin, "zoom clamps low");
+		A.resetView();
+		assert.strictEqual(A.VIEW.zoom, 1, "reset zoom");
+		assert.strictEqual(A.VIEW.panX, 0, "reset pan x");
+		assert.strictEqual(A.VIEW.panY, 0, "reset pan y");
+	} finally {
+		A.VIEW.zoom = old.zoom;
+		A.VIEW.panX = old.panX;
+		A.VIEW.panY = old.panY;
+		A.VIEW.rotate = old.rotate;
+		A.VIEW.cw = old.cw;
+		A.VIEW.ch = old.ch;
+		A.setRotate(old.rotate);
+		ev("updatePhi()");
+		A.setGravity(180, 1);
+	}
+});
+
+test("flow_chrome_defaults_off_in_pipe_mode", () => {
+	const old = { a: A.CFG.showArrows, p: A.CFG.showParticles, pa: A.CFG.pipeShowArrows, pp: A.CFG.pipeShowParticles, seg: A.CFG.segMode };
+	try {
+		A.CFG.showArrows = true;
+		A.CFG.showParticles = true;
+		A.CFG.pipeShowArrows = false;
+		A.CFG.pipeShowParticles = false;
+		A.CFG.segMode = false;
+		assert.strictEqual(A.flowArrowsOn(), true, "node mode arrows default on");
+		assert.strictEqual(A.flowParticlesOn(), true, "node mode particles default on");
+		A.CFG.segMode = true;
+		assert.strictEqual(A.flowArrowsOn(), false, "pipe mode arrows default off despite node pref on");
+		assert.strictEqual(A.flowParticlesOn(), false, "pipe mode particles default off despite node pref on");
+		A.CFG.pipeShowArrows = true;
+		assert.strictEqual(A.flowArrowsOn(), true, "pipe opt-in turns arrows on");
+		assert.strictEqual(A.flowParticlesOn(), false, "pipe particles still off");
+		A.CFG.showArrows = false;
+		A.CFG.segMode = false;
+		assert.strictEqual(A.flowArrowsOn(), false, "node pref independent of pipe pref");
+	} finally {
+		A.CFG.showArrows = old.a;
+		A.CFG.showParticles = old.p;
+		A.CFG.pipeShowArrows = old.pa;
+		A.CFG.pipeShowParticles = old.pp;
+		A.CFG.segMode = old.seg;
+	}
+});
+
+test("pipe_mode_default_hides_arrows_and_particles_in_draw", () => {
+	const oldCfg = { a: A.CFG.showArrows, p: A.CFG.showParticles, pa: A.CFG.pipeShowArrows, pp: A.CFG.pipeShowParticles, seg: A.CFG.segMode };
+	const oldView = { cw: A.VIEW.cw, ch: A.VIEW.ch, dpr: A.VIEW.dpr, rotate: A.VIEW.rotate, zoom: A.VIEW.zoom, panX: A.VIEW.panX, panY: A.VIEW.panY };
+	const fills = [];
+	const ctx = {
+		setTransform() {}, fillRect() {}, beginPath() {}, moveTo() {}, lineTo() {}, closePath() {},
+		stroke() {}, arc() {}, fill() { fills.push(this.fillStyle); }, save() {}, clip() {}, translate() {}, rotate() {}, restore() {}, fillText() {}
+	};
+	sandbox.__renderCtx = ctx;
+	try {
+		ev("ctx = __renderCtx");
+		A.VIEW.cw = 800;
+		A.VIEW.ch = 600;
+		A.VIEW.dpr = 1;
+		A.VIEW.rotate = false;
+		A.resetView();
+		fresh();
+		A.CFG.showArrows = true;
+		A.CFG.showParticles = true;
+		A.CFG.pipeShowArrows = false;
+		A.CFG.pipeShowParticles = false;
+		const a = A.addNodeXY(400, 300, 10), b = A.addNodeXY(440, 300, 10);
+		const s = A.addSegDisp(a, b, 40, 0);
+		s.actRate = 900;
+		const count = (style) => fills.filter((f) => f === style).length;
+		A.CFG.segMode = false;
+		fills.length = 0;
+		A.draw();
+		assert.ok(count("#f2f8ff") >= 1, "node mode arrow drawn");
+		assert.ok(count("#dff4ff") >= 1, "node mode particles drawn");
+		A.CFG.segMode = true;
+		fills.length = 0;
+		A.draw();
+		assert.strictEqual(count("#f2f8ff"), 0, "pipe mode hides arrow by default");
+		assert.strictEqual(count("#dff4ff"), 0, "pipe mode hides particles by default");
+		A.CFG.pipeShowArrows = true;
+		A.CFG.pipeShowParticles = true;
+		fills.length = 0;
+		A.draw();
+		assert.ok(count("#f2f8ff") >= 1, "pipe opt-in draws arrow");
+		assert.ok(count("#dff4ff") >= 1, "pipe opt-in draws particles");
+		A.CFG.showArrows = false;
+		fills.length = 0;
+		A.draw();
+		assert.ok(count("#f2f8ff") >= 1, "node pref off does not hide pipe arrow");
+		A.CFG.segMode = false;
+		fills.length = 0;
+		A.draw();
+		assert.strictEqual(count("#f2f8ff"), 0, "node pref off hides node arrow");
+		assert.ok(count("#dff4ff") >= 1, "node particles still on");
+	} finally {
+		ev("ctx = null");
+		A.CFG.showArrows = oldCfg.a;
+		A.CFG.showParticles = oldCfg.p;
+		A.CFG.pipeShowArrows = oldCfg.pa;
+		A.CFG.pipeShowParticles = oldCfg.pp;
+		A.CFG.segMode = oldCfg.seg;
+		A.VIEW.cw = oldView.cw;
+		A.VIEW.ch = oldView.ch;
+		A.VIEW.dpr = oldView.dpr;
+		A.VIEW.rotate = oldView.rotate;
+		A.VIEW.zoom = oldView.zoom;
+		A.VIEW.panX = oldView.panX;
+		A.VIEW.panY = oldView.panY;
+		fresh();
+	}
+});
+
+test("pan_click_threshold_and_pinch_zoom", () => {
+	const old = { zoom: A.VIEW.zoom, panX: A.VIEW.panX, panY: A.VIEW.panY, rotate: A.VIEW.rotate, cw: A.VIEW.cw, ch: A.VIEW.ch };
+	try {
+		A.VIEW.cw = 1280;
+		A.VIEW.ch = 800;
+		A.resetView();
+		A.setRotate(false);
+		ev("updatePhi()");
+		A.panBegin(7, 0, 100, 100);
+		assert.strictEqual(A.panMove(7, 102, 101), false, "below click threshold");
+		assert.strictEqual(A.VIEW.panX, 0, "no pan below threshold");
+		assert.strictEqual(A.panEnd(7), true, "release below threshold is a click");
+		A.panBegin(7, 0, 100, 100);
+		assert.strictEqual(A.panMove(7, 130, 100), true, "past threshold pans");
+		assert.strictEqual(A.VIEW.panX, 30, "pan follows drag delta");
+		assert.strictEqual(A.panEnd(7), false, "dragged press is not a click");
+		A.panBegin(7, 1, 100, 100);
+		A.panMove(7, 101, 100);
+		assert.strictEqual(A.panEnd(7), false, "middle press never clicks");
+		A.resetView();
+		const w0 = {}, w1 = {};
+		A.screenToWorld(400, 300, w0);
+		A.PTRS.clear();
+		A.PINCH.active = false;
+		A.ptrDown(1, 350, 300);
+		A.ptrDown(2, 450, 300);
+		assert.strictEqual(A.pinchSync(), true, "pinch anchors");
+		assert.strictEqual(A.VIEW.zoom, 1, "anchoring does not zoom");
+		A.ptrDown(2, 550, 300);
+		A.pinchSync();
+		approx(A.VIEW.zoom, 2, 1e-9, "spread 100->200 doubles zoom");
+		A.screenToWorld(450, 300, w1);
+		approx(w1.x, w0.x, 1e-9, "world under midpoint follows midpoint x");
+		approx(w1.y, w0.y, 1e-9, "world under midpoint follows midpoint y");
+		A.ptrUp(2);
+		assert.strictEqual(A.PINCH.active, false, "lifting a finger ends pinch");
+		A.ptrUp(1);
+	} finally {
+		A.PTRS.clear();
+		A.PINCH.active = false;
+		A.PAN.active = false;
+		A.PAN.id = -1;
+		A.VIEW.zoom = old.zoom;
+		A.VIEW.panX = old.panX;
+		A.VIEW.panY = old.panY;
+		A.VIEW.rotate = old.rotate;
+		A.VIEW.cw = old.cw;
+		A.VIEW.ch = old.ch;
+		A.setRotate(old.rotate);
+		ev("updatePhi()");
 	}
 });
 

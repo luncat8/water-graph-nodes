@@ -6,6 +6,7 @@ let elInjAmt = null, elInjMin = null, elInjMax = null, elChkRange = null, elInje
 let elGrav = null, elGravCtx = null, elGravVal = null;
 let elChkRotate = null, elChkAdaptive = null, elChkDiag = null, elDiag = null, elTip = null, elChkRain = null;
 let elFill = null, elEmpty = null, elSave = null, elLoad = null, elChkSeg = null, elChkFreeSurface = null;
+let elChkArrows = null, elChkParticles = null;
 function fmt(v, d) {
 	return v.toFixed(d === undefined ? 1 : d);
 }
@@ -47,6 +48,8 @@ function uiSyncGravity() {
 function uiSyncMode() {
 	if (elChkSeg) elChkSeg.checked = CFG.segMode;
 	if (elChkFreeSurface) elChkFreeSurface.checked = CFG.showFreeSurface;
+	if (elChkArrows) elChkArrows.checked = flowArrowsOn();
+	if (elChkParticles) elChkParticles.checked = flowParticlesOn();
 }
 function selectedUnit() {
 	if (CFG.segMode) return typeof SEL !== "undefined" && SEL.seg && GR.segById.has(SEL.seg.id) ? SEL.seg : null;
@@ -111,6 +114,7 @@ function refreshDiag() {
 		"violations cap=" + SIM.capViol + " neg=" + SIM.negViol
 	];
 	lines.push("mode=" + (CFG.segMode ? "pipes" : "nodes"));
+	lines.push("zoom=" + Math.round(VIEW.zoom * 100) + "% arrows=" + (flowArrowsOn() ? 1 : 0) + " particles=" + (flowParticlesOn() ? 1 : 0));
 	if (typeof SEL !== "undefined" && SEL.node && GR.nodeById.has(SEL.node.id)) {
 		const st = nodeStorage(SEL.node);
 		lines.push("selected node #" + SEL.node.id + " fill=" + fmt(st.cap > 0 ? st.water / st.cap * 100 : 0, 1) + "% " + fmt(st.water, 0) + "/" + fmt(st.cap, 0));
@@ -150,6 +154,10 @@ function initUi() {
 	elChkSeg = $("chkSegMode");
 	elChkFreeSurface = $("chkFreeSurface");
 	elChkFreeSurface.checked = CFG.showFreeSurface;
+	elChkArrows = $("chkArrows");
+	elChkParticles = $("chkParticles");
+	elChkArrows.checked = flowArrowsOn();
+	elChkParticles.checked = flowParticlesOn();
 	elPause.onclick = () => { SIM.paused = !SIM.paused; uiSyncPause(); };
 	elReset.onclick = () => loadScene(elScene.value);
 	elSpeed.onchange = () => { SIM.speed = parseFloat(elSpeed.value) || 1; };
@@ -204,6 +212,9 @@ function initUi() {
 		refreshDiag();
 	};
 	elChkFreeSurface.onchange = () => { CFG.showFreeSurface = elChkFreeSurface.checked; };
+	// each solver remembers its own choice; pipe mode starts with both off (config defaults)
+	elChkArrows.onchange = () => { if (CFG.segMode) CFG.pipeShowArrows = elChkArrows.checked; else CFG.showArrows = elChkArrows.checked; };
+	elChkParticles.onchange = () => { if (CFG.segMode) CFG.pipeShowParticles = elChkParticles.checked; else CFG.showParticles = elChkParticles.checked; };
 	elChkRotate.onchange = () => setRotate(elChkRotate.checked);
 	elChkAdaptive.onchange = () => { EDIT.adaptive = elChkAdaptive.checked; };
 	elChkDiag.onchange = () => {

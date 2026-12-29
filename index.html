@@ -22,7 +22,7 @@
 </style>
 </head>
 <body>
-<div id="app"><canvas id="c" width="1280" height="800"></canvas></div>
+<div id="app"><canvas id="c" width="1280" height="800" title="Drag — pan · wheel / pinch — zoom · Ctrl+drag — draw · Double-click / Home — reset view · Shift+wheel — resize"></canvas></div>
 <div id="toolbar" class="panel">
 	<button id="btnPause" type="button">Pause</button>
 	<button id="btnReset" type="button">Reset</button>
@@ -62,6 +62,8 @@
 	<label><input id="chkRain" type="checkbox"> Rain</label>
 	<label><input id="chkSegMode" type="checkbox" title="Water lives in pipes; junctions are zero-volume"> Pipes</label>
 	<label><input id="chkFreeSurface" type="checkbox" checked title="Show the free-surface line on pipes in segment mode"> Free-surface line</label>
+	<label><input id="chkArrows" type="checkbox" checked title="Arrowheads mid-segment, pointing along flow"> Flow arrows</label>
+	<label><input id="chkParticles" type="checkbox" checked title="Moving dots along flowing segments"> Flow particles</label>
 	<label><input id="chkDiag" type="checkbox"> Diagnostics</label>
 </div>
 <div id="gravWrap" class="panel">
