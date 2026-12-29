@@ -8,6 +8,7 @@ minimal html js
 ctr move mouse press to draw graph points - nodes, every L pixels.
 - Fixed approximately 30 px spacing, by default
 - Adaptive spacing to maintain a smooth, reasonably uniform mesh
+near to intersection relax neighbors nodes positions across path to keep average segment length 
 
 shift wheel change node size (and capacity). prevent a node from being shrunk below the capacity required to contain its current water. 
 
