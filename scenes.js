@@ -11,7 +11,10 @@ function sceneA() {
 	const count = Math.round(CFG.H / CFG.L);
 	const nodes = [];
 	for (let i = 0; i < count; i++) nodes.push(addNodeXY(CFG.W * 0.5, i * CFG.L, CFG.nodeR));
-	for (let i = 0; i < count; i++) addSegDisp(nodes[i], nodes[(i + 1) % count], 0, CFG.L);
+	for (let i = 0; i < count; i++) {
+		const dy = i + 1 < count ? CFG.L : CFG.H - nodes[i].y;
+		addSegDisp(nodes[i], nodes[(i + 1) % count], 0, dy);
+	}
 	addWaterAt(CFG.W * 0.5, CFG.L * 0.25, 1);
 }
 function sceneB() {
@@ -102,7 +105,7 @@ function restoreGraph(data) {
 		if (!s || data.v !== 2) continue;
 		if (isFinite(q[4])) s.w = clamp(q[4], 2, 40);
 		segLenRes(s);
-		if (isFinite(q[5])) s.water = clamp(q[5], 0, s.cap);
+		if (CFG.segMode && isFinite(q[5])) s.water = clamp(q[5], 0, s.cap);
 	}
 	finishLoad();
 	return true;

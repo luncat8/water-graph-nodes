@@ -45,8 +45,8 @@ function screenToWorld(x, y, out) {
 }
 function validateSel() {
 	if (typeof SEL === "undefined") return;
-	if (SEL.node && !GR.nodeById.has(SEL.node.id)) SEL.node = null;
-	if (SEL.seg && !GR.segById.has(SEL.seg.id)) SEL.seg = null;
+	if (SEL.node && GR.nodeById.get(SEL.node.id) !== SEL.node) SEL.node = null;
+	if (SEL.seg && GR.segById.get(SEL.seg.id) !== SEL.seg) SEL.seg = null;
 }
 function updateParticles(dt) {
 	if (!(dt > 0)) return;
@@ -80,9 +80,10 @@ function strokeLine(x1, y1, x2, y2, color, width) {
 	ctx.stroke();
 }
 // the wet span is where the free surface lies above the bottom; the band is full width there
-function drawPipe(s, x1, y1, x2, y2) {
+function drawPipe(s, x1, y1, x2, y2, emphasized) {
+	const width = s.w + (emphasized ? 4 : 0);
 	ctx.lineCap = "butt";
-	strokeLine(x1, y1, x2, y2, "#1b2a40", s.w);
+	strokeLine(x1, y1, x2, y2, "#1b2a40", width);
 	if (!(s.water > 0)) return;
 	const drop = dropOf(s);
 	let lo = 0, hi = 1;
@@ -94,12 +95,15 @@ function drawPipe(s, x1, y1, x2, y2) {
 	if (!(hi > lo)) return;
 	const ax = x1 + (x2 - x1) * lo, ay = y1 + (y2 - y1) * lo;
 	const bx = x1 + (x2 - x1) * hi, by = y1 + (y2 - y1) * hi;
-	strokeLine(ax, ay, bx, by, "#3f8fd8", s.w - 2);
+	strokeLine(ax, ay, bx, by, "#3f8fd8", Math.max(1, width - 2));
 }
 function draw() {
 	if (!ctx) return;
 	validateSel();
 	refreshDrawRadii();
+	const linkId = typeof EDIT !== "undefined" ? EDIT.linkId : 0;
+	const selectedNode = typeof SEL !== "undefined" && SEL.node && GR.nodeById.get(SEL.node.id) === SEL.node ? SEL.node : null;
+	const selectedStorage = selectedNode ? nodeStorage(selectedNode) : null;
 	if (CFG.segMode) for (let i = 0; i < GR.segs.length; i++) segSolveH(GR.segs[i]);
 	updatePhi();
 	ctx.setTransform(VIEW.dpr, 0, 0, VIEW.dpr, 0, 0);
@@ -135,8 +139,10 @@ function draw() {
 				worldToScreen(ax + s.dx, ay + s.dy, _w2s);
 				const sx2 = _w2s.x, sy2 = _w2s.y;
 				if ((sx1 < -60 && sx2 < -60) || (sx1 > VIEW.cw + 60 && sx2 > VIEW.cw + 60) || (sy1 < -60 && sy2 < -60) || (sy1 > VIEW.ch + 60 && sy2 > VIEW.ch + 60)) continue;
-				if (CFG.segMode) drawPipe(s, sx1, sy1, sx2, sy2);
-				else strokeLine(sx1, sy1, sx2, sy2, segColor(s.actRate), 2);
+				const emphasized = linkId !== 0 && s.strokeId === linkId;
+				if (emphasized) strokeLine(sx1, sy1, sx2, sy2, "rgba(87,200,255,0.28)", (CFG.segMode ? s.w : 2) + 10);
+				if (CFG.segMode) drawPipe(s, sx1, sy1, sx2, sy2, emphasized);
+				else strokeLine(sx1, sy1, sx2, sy2, segColor(s.actRate), emphasized ? 6 : 2);
 				if (typeof SEL !== "undefined" && SEL.seg === s) strokeLine(sx1, sy1, sx2, sy2, "#ffd75c", 5);
 				if (typeof HOV !== "undefined" && HOV.seg === s) strokeLine(sx1, sy1, sx2, sy2, "#ffffff", 4);
 				if (Math.abs(s.actRate) > 1e-7) {
@@ -182,7 +188,6 @@ function draw() {
 				ctx.strokeStyle = "#9fb6d9";
 				ctx.lineWidth = 1.5;
 				ctx.stroke();
-				const st = nodeStorage(n);
 				// surface offset (0.5-fill)*diameter along visual down: empty sits at the bottom edge, full floods the circle
 				if (!CFG.segMode && n.water > 0) {
 					const surface = (0.5 - n.water / n.cap) * 2 * R;
@@ -202,7 +207,7 @@ function draw() {
 					ctx.stroke();
 					ctx.restore();
 				}
-				if (typeof SEL !== "undefined" && SEL.node === n) {
+				if (selectedNode === n) {
 					ctx.beginPath();
 					ctx.arc(sx, sy, R + 5, 0, 6.2832);
 					ctx.strokeStyle = "#ffd75c";
@@ -211,7 +216,7 @@ function draw() {
 					ctx.fillStyle = "#ffe9a8";
 					ctx.font = "11px system-ui, sans-serif";
 					ctx.textAlign = "center";
-					ctx.fillText(Math.round(st.water) + "/" + Math.round(st.cap), sx, sy - R - 10);
+					ctx.fillText(Math.round(selectedStorage.water) + "/" + Math.round(selectedStorage.cap), sx, sy - R - 10);
 				} else if (typeof HOV !== "undefined" && HOV.node === n) {
 					ctx.beginPath();
 					ctx.arc(sx, sy, R + 3, 0, 6.2832);

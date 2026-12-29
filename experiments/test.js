@@ -12,7 +12,7 @@ sandbox.globalThis = sandbox;
 vm.createContext(sandbox);
 for (const src of srcs) vm.runInContext(fs.readFileSync(path.join(root, src), "utf8"), sandbox, { filename: src });
 const ev = (c) => vm.runInContext(c, sandbox);
-const A = ev("({CFG,GR,GRAV,SIM,EDIT,SEL,HOV,VIEW,HIT,segSegHit,addNodeXY,addSegDisp,findSegBetween,clearGraph,mergeNodes,removeNode,degreeOf,relaxChainsAt,resizeNode,refreshRes,nearestNodeAt,addDrawSeg,setGravity,setGravityVec,dropOf,loadScene,serializeGraph,restoreGraph,saveGraph,simStep,simAdvance,simResetTotals,totalWater,fillTotals,injectTo,injectRandom,drainNode,setRotate,worldToScreen,screenToWorld,strokeBegin,strokeMove,strokeEnd,updateHover,deleteSelection,nodeTipText,segTipText,segColor,uiSyncGravity,segSolveH,segWaterAt,segDepthMean,resizeSeg,nodeDrawR,refreshDrawRadii,switchSegMode,addWaterAt,nodeStorage,buildAdjacency})");
+const A = ev("({CFG,GR,GRAV,SIM,EDIT,SEL,HOV,VIEW,HIT,segSegHit,addNodeXY,addSegDisp,findSegBetween,clearGraph,mergeNodes,removeNode,degreeOf,relaxChainsAt,resizeNode,refreshRes,nearestNodeAt,addDrawSeg,setGravity,setGravityVec,dropOf,loadScene,serializeGraph,restoreGraph,saveGraph,simStep,simAdvance,simResetTotals,totalWater,fillTotals,injectTo,injectRandom,drainNode,setRotate,worldToScreen,screenToWorld,strokeBegin,strokeMove,strokeEnd,updateHover,deleteSelection,nodeTipText,segTipText,segColor,uiSyncGravity,segSolveH,segWaterAt,segDepthMean,resizeSeg,nodeDrawR,refreshDrawRadii,switchSegMode,addWaterAt,nodeStorage,buildAdjacency,draw})");
 let passed = 0, failed = 0;
 function test(name, fn) {
 	try { fn(); passed++; console.log("ok " + name); }
@@ -906,6 +906,131 @@ test("pipe_star_junction_monotone_no_overshoot", () => {
 	}
 	approx(A.totalWater(), total0, 1e-6, "star conserved");
 	fresh();
+});
+
+test("stroke_existing_node_edges_snap_and_mark_connection", () => {
+	for (const pipe of [false, true]) {
+		fresh();
+		A.CFG.segMode = pipe;
+		A.EDIT.adaptive = false;
+		const a = A.addNodeXY(100, 100, 10), b = A.addNodeXY(140, 100, 10);
+		A.strokeBegin(110, 100);
+		A.strokeEnd(130, 100);
+		const s = A.findSegBetween(a, b);
+		assert.ok(s, "edge endpoints connect directly, pipe=" + pipe);
+		assert.strictEqual(A.GR.nodes.length, 2, "no endpoint duplicates, pipe=" + pipe);
+		assert.strictEqual(A.EDIT.linkId, A.EDIT.strokeId, "node-to-node stroke marked");
+		assert.strictEqual(s.strokeId, A.EDIT.linkId, "segment carries stroke mark");
+		invariants();
+	}
+	fresh();
+});
+
+test("stroke_end_prefers_existing_node_over_stroke_node", () => {
+	fresh();
+	const a = A.addNodeXY(100, 100, 20), b = A.addNodeXY(300, 100, 20);
+	A.strokeBegin(100, 100);
+	A.strokeMove(290, 100);
+	A.strokeEnd(280, 100);
+	assert.ok(A.GR.nodes.includes(b), "existing target remains the endpoint");
+	const last = A.GR.segs[A.GR.segs.length - 1];
+	assert.ok(last.na === b || last.nb === b, "last piece reaches existing target");
+	assert.ok(A.GR.nodes.some((n) => n.strokeId === A.EDIT.strokeId), "stroke-created nodes were present");
+	assert.strictEqual(A.EDIT.linkId, A.EDIT.strokeId, "connection remains marked");
+	invariants();
+	fresh();
+});
+
+test("scene_load_clears_stale_ui_and_stroke_state", () => {
+	fresh();
+	A.loadScene("A");
+	const old = A.GR.nodes[0];
+	A.SEL.node = old;
+	A.SEL.seg = A.GR.segs[0];
+	A.HOV.node = old;
+	A.HOV.seg = A.GR.segs[0];
+	A.EDIT.drawing = true;
+	A.EDIT.lastNode = old;
+	A.EDIT.hits.push(old);
+	A.loadScene("B");
+	assert.strictEqual(A.SEL.node, null);
+	assert.strictEqual(A.SEL.seg, null);
+	assert.strictEqual(A.HOV.node, null);
+	assert.strictEqual(A.HOV.seg, null);
+	assert.strictEqual(A.EDIT.drawing, false);
+	assert.strictEqual(A.EDIT.lastNode, null);
+	assert.strictEqual(A.EDIT.hits.length, 0);
+	assert.strictEqual(A.EDIT.linkId, 0);
+});
+
+test("testA_wrap_closing_supports_non_dividing_spacing", () => {
+	fresh();
+	const oldL = A.CFG.L;
+	try {
+		A.CFG.L = 70;
+		A.loadScene("A");
+		assert.strictEqual(A.GR.nodes.length, 9);
+		assert.strictEqual(A.GR.segs.length, 9);
+		const last = A.GR.segs[A.GR.segs.length - 1];
+		approx(last.dy, 40, 1e-9, "closing displacement reaches the seam");
+		invariants();
+	} finally {
+		A.CFG.L = oldL;
+		fresh();
+	}
+});
+
+test("node_restore_ignores_segment_water", () => {
+	fresh();
+	const a = A.addNodeXY(100, 100), b = A.addNodeXY(200, 100);
+	const s = A.addSegDisp(a, b, 100, 0);
+	s.water = 123;
+	const data = A.serializeGraph();
+	A.restoreGraph(data);
+	approx(A.GR.segs[0].water, 0, 1e-12, "node mode has no segment storage");
+	approx(A.totalWater(), 0, 1e-12, "no phantom water");
+	approx(A.fillTotals({}).err, 0, 1e-12, "restored totals balanced");
+	fresh();
+});
+
+test("node_to_node_connection_render_has_halo_and_wider_stroke", () => {
+	const strokes = [];
+	const ctx = {
+		setTransform() {}, fillRect() {}, beginPath() {}, moveTo() {}, lineTo() {}, closePath() {},
+		stroke() { strokes.push([this.lineWidth, this.strokeStyle]); },
+		arc() {}, fill() {}, save() {}, clip() {}, translate() {}, rotate() {}, restore() {}, fillText() {}
+	};
+	const oldView = { cw: A.VIEW.cw, ch: A.VIEW.ch, dpr: A.VIEW.dpr, rotate: A.VIEW.rotate };
+	sandbox.__renderCtx = ctx;
+	try {
+		ev("ctx = __renderCtx");
+		A.VIEW.cw = 800;
+		A.VIEW.ch = 600;
+		A.VIEW.dpr = 1;
+		A.VIEW.rotate = false;
+		for (const pipe of [false, true]) {
+			fresh();
+			A.CFG.segMode = pipe;
+			A.addNodeXY(400, 300, 10);
+			A.addNodeXY(440, 300, 10);
+			A.strokeBegin(410, 300);
+			A.strokeEnd(430, 300);
+			if (pipe) A.GR.segs[0].water = A.GR.segs[0].cap * 0.5;
+			strokes.length = 0;
+			A.draw();
+			const haloWidth = pipe ? 18 : 12;
+			const connectionWidth = pipe ? 12 : 6;
+			assert.ok(strokes.some((v) => v[0] === haloWidth && v[1] === "rgba(87,200,255,0.28)"), "halo width pipe=" + pipe);
+			assert.ok(strokes.some((v) => v[0] === connectionWidth), "magnified connection stroke pipe=" + pipe);
+		}
+	} finally {
+		ev("ctx = null");
+		A.VIEW.cw = oldView.cw;
+		A.VIEW.ch = oldView.ch;
+		A.VIEW.dpr = oldView.dpr;
+		A.VIEW.rotate = oldView.rotate;
+		fresh();
+	}
 });
 
 console.log("pass=" + passed + " fail=" + failed + " scripts=" + srcs.length);

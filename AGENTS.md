@@ -62,6 +62,7 @@ getObj().data().action()
 	input.js — owns pointer drawing/selection/wheel. edit for mouse maps/spacing.
 	main.js — owns $, boot tail only. edit for boot wiring.
 	experiments/test.js — node assertions; loader derives scripts from index.html, one VM context.
+experiments/bench.js — node-vs-segment timing; fixed-key metrics, optional step count argument.
 - new code goes to its owner, never appended "because the file is already there". no owner exists -> new file + header + map entry.
 - Keep files under ~600 lines where practical. Go beyond that only with a reason
 - moves are pure moves: contiguous ranges, snap to enclosing declarations, no behavior change.
@@ -146,7 +147,7 @@ if user select or ask to stop: end the job with a next step suggestion (prompt t
 
 [rewritten each phase, never accumulated. only constraints that matter right now. delete lines that stopped mattering.]
 
-implementing draft/prompt.md per plan-0.1..0.3: node --check per batch, experiments/test.js at each stage end, full manual pass at completion. plans committed separately before code.
+plan-0.5-draw-solver-audit: implementation and benchmark complete; browser visual pass remains. plans committed separately before code.
 
 if something is not clear or you have better idea than draft - ask user with few variants, do not guess what user mean.
 

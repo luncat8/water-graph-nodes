@@ -19,13 +19,14 @@ function deriveNode(node) {
 	node.area = areaOf(node.r);
 	node.cap = node.area * CFG.maxDepth;
 }
-function addNodeXY(x, y, r) {
+function addNodeXY(x, y, r, strokeId) {
 	const node = {
 		id: GR.nextNodeId++,
 		x: wrapCoord(x, CFG.W),
 		y: wrapCoord(y, CFG.H),
 		r: r === undefined ? CFG.nodeR : r,
 		drawR: r === undefined ? CFG.nodeR : r,
+		strokeId: strokeId === undefined ? 0 : strokeId,
 		area: 0, cap: 0, water: 0,
 		outTot: 0, inTot: 0, outScale: 1, inScale: 1, nextWater: 0
 	};
@@ -67,7 +68,8 @@ function addSegDisp(na, nb, dx, dy) {
 		drop: 0, pot: 0, propRate: 0, propVol: 0, accVol: 0, actRate: 0,
 		w: CFG.segW, water: 0, cap: 0, h: 0, headA: 0, headB: 0, qA: 0, qB: 0,
 		ouTot: 0, inTot: 0, outScale: 1, inScale: 1, dW: 0,
-		pPos: ((GR.nextSegId * 0.6180339) % 1)
+		pPos: ((GR.nextSegId * 0.6180339) % 1),
+		strokeId: 0
 	};
 	segLenRes(seg);
 	GR.segs.push(seg);
@@ -96,6 +98,23 @@ function clearGraph() {
 	GR.segById.clear();
 	GR.nextNodeId = 1;
 	GR.nextSegId = 1;
+	DRAWRES.node = null;
+	DRAWRES.hit = null;
+	if (typeof SEL !== "undefined") {
+		SEL.node = null;
+		SEL.seg = null;
+	}
+	if (typeof HOV !== "undefined") {
+		HOV.node = null;
+		HOV.seg = null;
+	}
+	if (typeof EDIT !== "undefined") {
+		EDIT.drawing = false;
+		EDIT.lastNode = null;
+		EDIT.startExisting = false;
+		EDIT.linkId = 0;
+		if (EDIT.hits) EDIT.hits.length = 0;
+	}
 }
 function resizeNode(node, r) {
 	if (!node || !isFinite(r)) return node ? node.r : 0;
@@ -207,12 +226,13 @@ function nearestNodeAt(x, y, tol) {
 	}
 	return best;
 }
-function hitNodeAt(x, y, pad) {
+function hitNodeAt(x, y, pad, ignoreStrokeId) {
 	HITNODE.node = null;
 	HITNODE.dist = Infinity;
 	let bestScore = Infinity;
 	for (let i = 0; i < GR.nodes.length; i++) {
 		const n = GR.nodes[i];
+		if (ignoreStrokeId !== undefined && n.strokeId === ignoreStrokeId) continue;
 		nearXY(_nnP, n.x, n.y, x, y);
 		const ex = _nnP.x - x, ey = _nnP.y - y;
 		const dist = Math.hypot(ex, ey);
@@ -249,12 +269,13 @@ function nearestSegAt(x, y) {
 	}
 	return HITSEG.seg;
 }
-function subdivideSeg(seg) {
+function subdivideSeg(seg, strokeId) {
 	if (!seg || seg.len <= CFG.subdivFactor * CFG.L) return seg;
 	const na = seg.na, nb = seg.nb, dx = seg.dx, dy = seg.dy;
 	const pieces = Math.max(2, Math.round(seg.len / CFG.L));
 	const ax = na.x, ay = na.y;
 	const w = seg.w, water = takeWater(seg);
+	const mark = strokeId === undefined ? seg.strokeId : strokeId;
 	removeSeg(seg);
 	let prev = na;
 	let last = null;
@@ -262,10 +283,13 @@ function subdivideSeg(seg) {
 		let node = nb;
 		if (i < pieces) {
 			const px = ax + dx * (i / pieces), py = ay + dy * (i / pieces);
-			node = nearestNodeAt(px, py, CFG.coincident) || addNodeXY(px, py, CFG.nodeR);
+			node = nearestNodeAt(px, py, CFG.coincident) || addNodeXY(px, py, CFG.nodeR, mark);
 		}
 		last = addSegDisp(prev, node, dx / pieces, dy / pieces);
-		if (last) adoptSegWater(last, w, water / pieces);
+		if (last) {
+			last.strokeId = mark;
+			adoptSegWater(last, w, water / pieces);
+		}
 		prev = node;
 	}
 	return last;
@@ -385,7 +409,7 @@ function splitSegAt(seg, x, y) {
 	if (dbx * dbx + dby * dby <= ct) return seg.nb;
 	const na = seg.na, nb = seg.nb;
 	const d1x = x - ax, d1y = y - ay, d2x = bx - x, d2y = by - y;
-	const mid = addNodeXY(x, y, CFG.nodeR);
+	const mid = addNodeXY(x, y, CFG.nodeR, seg.strokeId);
 	const w = seg.w, water = takeWater(seg), len = seg.len;
 	removeSeg(seg);
 	const s1 = addSegDisp(na, mid, d1x, d1y);
@@ -468,10 +492,12 @@ function considerPoint(px, py, node, seg, curX, curY, vx, vy, vlen2) {
 	const ex = px - qx, ey = py - qy;
 	if (ex * ex + ey * ey <= CFG.coincident * CFG.coincident) considerHit(t, qx, qy, 1, node, seg);
 }
-function addDrawSeg(x1, y1, x2, y2, startNode) {
+function addDrawSeg(x1, y1, x2, y2, startNode, endNodeHint, strokeId) {
 	DRAWRES.node = null;
 	DRAWRES.hit = null;
-	let curNode = startNode || nearestNodeAt(x1, y1, CFG.coincident) || addNodeXY(x1, y1, CFG.nodeR);
+	const mark = strokeId === undefined ? 0 : strokeId;
+	let curNode = startNode && GR.nodeById.get(startNode.id) === startNode ? startNode : null;
+	curNode = curNode || nearestNodeAt(x1, y1, CFG.coincident) || addNodeXY(x1, y1, CFG.nodeR, mark);
 	nearXY(_ddA, curNode.x, curNode.y, x1, y1);
 	let curX = _ddA.x, curY = _ddA.y;
 	const ct = CFG.coincident * CFG.coincident;
@@ -528,21 +554,28 @@ function addDrawSeg(x1, y1, x2, y2, startNode) {
 		const pdx = _ddM.x - curX, pdy = _ddM.y - curY;
 		if (mid !== curNode && pdx * pdx + pdy * pdy > 1e-18) {
 			const piece = addSegDisp(curNode, mid, pdx, pdy);
-			if (piece) subdivideSeg(piece);
+			if (piece) {
+				piece.strokeId = mark;
+				subdivideSeg(piece, mark);
+			}
 		}
 		hitNode = mid;
 		curX = _bX;
 		curY = _bY;
 		curNode = mid;
 	}
-	let endNode = nearestNodeAt(x2, y2, CFG.coincident);
-	if (!endNode) endNode = addNodeXY(x2, y2, CFG.nodeR);
+	let endNode = endNodeHint && GR.nodeById.get(endNodeHint.id) === endNodeHint ? endNodeHint : null;
+	if (!endNode) endNode = nearestNodeAt(x2, y2, CFG.coincident);
+	if (!endNode) endNode = addNodeXY(x2, y2, CFG.nodeR, mark);
 	nearXY(_ddM, endNode.x, endNode.y, x2, y2);
 	const ex = _ddM.x, ey = _ddM.y;
 	nearXY(_ddA, curNode.x, curNode.y, curX, curY);
 	if (endNode !== curNode) {
 		const piece = addSegDisp(curNode, endNode, ex - _ddA.x, ey - _ddA.y);
-		if (piece) subdivideSeg(piece);
+		if (piece) {
+			piece.strokeId = mark;
+			subdivideSeg(piece, mark);
+		}
 	}
 	if (hitNode) relaxChainsAt(hitNode);
 	DRAWRES.node = endNode;
