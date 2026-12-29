@@ -993,12 +993,14 @@ test("node_restore_ignores_segment_water", () => {
 	fresh();
 });
 
-test("node_to_node_connection_render_has_halo_and_wider_stroke", () => {
-	const strokes = [];
+test("connection_render_halo_and_pipe_free_surface_toggle", () => {
+	assert.strictEqual(A.CFG.showFreeSurface, true, "free-surface line defaults on");
+	const oldSurface = A.CFG.showFreeSurface;
+	const strokes = [], fills = [];
 	const ctx = {
 		setTransform() {}, fillRect() {}, beginPath() {}, moveTo() {}, lineTo() {}, closePath() {},
 		stroke() { strokes.push([this.lineWidth, this.strokeStyle]); },
-		arc() {}, fill() {}, save() {}, clip() {}, translate() {}, rotate() {}, restore() {}, fillText() {}
+		arc() {}, fill() { fills.push(this.fillStyle); }, save() {}, clip() {}, translate() {}, rotate() {}, restore() {}, fillText() {}
 	};
 	const oldView = { cw: A.VIEW.cw, ch: A.VIEW.ch, dpr: A.VIEW.dpr, rotate: A.VIEW.rotate };
 	sandbox.__renderCtx = ctx;
@@ -1022,8 +1024,21 @@ test("node_to_node_connection_render_has_halo_and_wider_stroke", () => {
 			const connectionWidth = pipe ? 12 : 6;
 			assert.ok(strokes.some((v) => v[0] === haloWidth && v[1] === "rgba(87,200,255,0.28)"), "halo width pipe=" + pipe);
 			assert.ok(strokes.some((v) => v[0] === connectionWidth), "magnified connection stroke pipe=" + pipe);
+			if (pipe) {
+				assert.ok(strokes.some((v) => v[1] === "#bfe6ff"), "free-surface line is drawn");
+				A.CFG.showFreeSurface = false;
+				strokes.length = 0;
+				A.draw();
+				assert.ok(!strokes.some((v) => v[1] === "#bfe6ff"), "free-surface line can be hidden");
+				A.CFG.showFreeSurface = true;
+				A.GR.segs[0].water = A.GR.segs[0].cap;
+				fills.length = 0;
+				A.draw();
+				assert.ok(fills.includes("#3f8fd8"), "full pipe keeps a full band");
+			}
 		}
 	} finally {
+		A.CFG.showFreeSurface = oldSurface;
 		ev("ctx = null");
 		A.VIEW.cw = oldView.cw;
 		A.VIEW.ch = oldView.ch;

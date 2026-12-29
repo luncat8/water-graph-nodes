@@ -20,6 +20,7 @@ const CFG = {
 	controlMax: 60,
 	injectAmt: 200,
 	segMode: false,
+	showFreeSurface: true,
 	segW: 8
 };
 if (typeof module !== "undefined") module.exports = { CFG };

@@ -79,23 +79,47 @@ function strokeLine(x1, y1, x2, y2, color, width) {
 	ctx.lineTo(x2, y2);
 	ctx.stroke();
 }
-// the wet span is where the free surface lies above the bottom; the band is full width there
-function drawPipe(s, x1, y1, x2, y2, emphasized) {
+// Clip the water half-plane to the pipe band; its boundary is the free surface.
+function drawPipe(s, x1, y1, x2, y2, emphasized, downX, downY, downAngle) {
 	const width = s.w + (emphasized ? 4 : 0);
 	ctx.lineCap = "butt";
 	strokeLine(x1, y1, x2, y2, "#1b2a40", width);
 	if (!(s.water > 0)) return;
-	const drop = dropOf(s);
-	let lo = 0, hi = 1;
-	if (Math.abs(drop) > 1e-9) {
-		const tb = -s.h / drop;
-		if (drop > 0) lo = clamp(tb, 0, 1);
-		else hi = clamp(tb, 0, 1);
-	} else if (s.h <= 0) return;
-	if (!(hi > lo)) return;
-	const ax = x1 + (x2 - x1) * lo, ay = y1 + (y2 - y1) * lo;
-	const bx = x1 + (x2 - x1) * hi, by = y1 + (y2 - y1) * hi;
-	strokeLine(ax, ay, bx, by, "#3f8fd8", Math.max(1, width - 2));
+	const dx = x2 - x1, dy = y2 - y1;
+	const len = Math.hypot(dx, dy);
+	if (!(len > 1e-9)) return;
+	const waterWidth = Math.max(1, width - 2);
+	const nx = -dy / len * waterWidth * 0.5;
+	const ny = dx / len * waterWidth * 0.5;
+	ctx.save();
+	ctx.beginPath();
+	ctx.moveTo(x1 + nx, y1 + ny);
+	ctx.lineTo(x2 + nx, y2 + ny);
+	ctx.lineTo(x2 - nx, y2 - ny);
+	ctx.lineTo(x1 - nx, y1 - ny);
+	ctx.closePath();
+	ctx.clip();
+	ctx.fillStyle = "#3f8fd8";
+	const full = s.water >= s.cap;
+	if (full) ctx.fill();
+	// Flat gravity has no gradient; depth becomes the visual surface offset.
+	const gradient = GRAV.s * CFG.slopeK;
+	const surfaceOffset = gradient > 0 ? s.h / gradient : s.h;
+	const anchorX = x1 - downX * surfaceOffset;
+	const anchorY = y1 - downY * surfaceOffset;
+	const reach = len + Math.hypot(VIEW.cw, VIEW.ch) + Math.abs(surfaceOffset) + width + 20;
+	ctx.translate(anchorX, anchorY);
+	ctx.rotate(downAngle);
+	if (!full) ctx.fillRect(-reach, 0, 2 * reach, reach);
+	if (CFG.showFreeSurface) {
+		ctx.strokeStyle = "#bfe6ff";
+		ctx.lineWidth = 1.5;
+		ctx.beginPath();
+		ctx.moveTo(-reach, 0);
+		ctx.lineTo(reach, 0);
+		ctx.stroke();
+	}
+	ctx.restore();
 }
 function draw() {
 	if (!ctx) return;
@@ -141,7 +165,7 @@ function draw() {
 				if ((sx1 < -60 && sx2 < -60) || (sx1 > VIEW.cw + 60 && sx2 > VIEW.cw + 60) || (sy1 < -60 && sy2 < -60) || (sy1 > VIEW.ch + 60 && sy2 > VIEW.ch + 60)) continue;
 				const emphasized = linkId !== 0 && s.strokeId === linkId;
 				if (emphasized) strokeLine(sx1, sy1, sx2, sy2, "rgba(87,200,255,0.28)", (CFG.segMode ? s.w : 2) + 10);
-				if (CFG.segMode) drawPipe(s, sx1, sy1, sx2, sy2, emphasized);
+				if (CFG.segMode) drawPipe(s, sx1, sy1, sx2, sy2, emphasized, downX, downY, downAngle);
 				else strokeLine(sx1, sy1, sx2, sy2, segColor(s.actRate), emphasized ? 6 : 2);
 				if (typeof SEL !== "undefined" && SEL.seg === s) strokeLine(sx1, sy1, sx2, sy2, "#ffd75c", 5);
 				if (typeof HOV !== "undefined" && HOV.seg === s) strokeLine(sx1, sy1, sx2, sy2, "#ffffff", 4);

@@ -5,7 +5,7 @@ let elSlope = null, elRes = null, elSpacing = null;
 let elInjAmt = null, elInjMin = null, elInjMax = null, elChkRange = null, elInject = null, elInjMsg = null;
 let elGrav = null, elGravCtx = null, elGravVal = null;
 let elChkRotate = null, elChkAdaptive = null, elChkDiag = null, elDiag = null, elTip = null, elChkRain = null;
-let elFill = null, elEmpty = null, elSave = null, elLoad = null, elChkSeg = null;
+let elFill = null, elEmpty = null, elSave = null, elLoad = null, elChkSeg = null, elChkFreeSurface = null;
 function fmt(v, d) {
 	return v.toFixed(d === undefined ? 1 : d);
 }
@@ -46,6 +46,7 @@ function uiSyncGravity() {
 }
 function uiSyncMode() {
 	if (elChkSeg) elChkSeg.checked = CFG.segMode;
+	if (elChkFreeSurface) elChkFreeSurface.checked = CFG.showFreeSurface;
 }
 function selectedUnit() {
 	if (CFG.segMode) return typeof SEL !== "undefined" && SEL.seg && GR.segById.has(SEL.seg.id) ? SEL.seg : null;
@@ -147,6 +148,8 @@ function initUi() {
 	elLoad = $("btnLoad");
 	elChkRain = $("chkRain");
 	elChkSeg = $("chkSegMode");
+	elChkFreeSurface = $("chkFreeSurface");
+	elChkFreeSurface.checked = CFG.showFreeSurface;
 	elPause.onclick = () => { SIM.paused = !SIM.paused; uiSyncPause(); };
 	elReset.onclick = () => loadScene(elScene.value);
 	elSpeed.onchange = () => { SIM.speed = parseFloat(elSpeed.value) || 1; };
@@ -200,6 +203,7 @@ function initUi() {
 		uiSyncMode();
 		refreshDiag();
 	};
+	elChkFreeSurface.onchange = () => { CFG.showFreeSurface = elChkFreeSurface.checked; };
 	elChkRotate.onchange = () => setRotate(elChkRotate.checked);
 	elChkAdaptive.onchange = () => { EDIT.adaptive = elChkAdaptive.checked; };
 	elChkDiag.onchange = () => {
