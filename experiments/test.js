@@ -12,7 +12,7 @@ sandbox.globalThis = sandbox;
 vm.createContext(sandbox);
 for (const src of srcs) vm.runInContext(fs.readFileSync(path.join(root, src), "utf8"), sandbox, { filename: src });
 const ev = (c) => vm.runInContext(c, sandbox);
-const A = ev("({CFG,GR,GRAV,SIM,HIT,segSegHit,addNodeXY,addSegDisp,findSegBetween,clearGraph,mergeNodes,resizeNode,nearestNodeAt,addDrawSeg,setGravity,setGravityVec,dropOf,loadScene,simStep,simResetTotals,totalWater,fillTotals,injectTo,injectRandom})");
+const A = ev("({CFG,GR,GRAV,SIM,EDIT,SEL,HOV,VIEW,HIT,segSegHit,addNodeXY,addSegDisp,findSegBetween,clearGraph,mergeNodes,resizeNode,nearestNodeAt,addDrawSeg,setGravity,setGravityVec,dropOf,loadScene,simStep,simResetTotals,totalWater,fillTotals,injectTo,injectRandom,setRotate,worldToScreen,screenToWorld,strokeBegin,strokeMove,strokeEnd,updateHover,nodeTipText,segTipText,uiSyncGravity})");
 let passed = 0, failed = 0;
 function test(name, fn) {
 	try { fn(); passed++; console.log("ok " + name); }
@@ -421,6 +421,80 @@ test("gravity_control_vector", () => {
 	assert.strictEqual(A.GRAV.s, 0, "dead zone");
 	A.setGravityVec(0, 35);
 	approx(A.GRAV.s, 0.5, 1e-12, "half inclination");
+});
+
+
+test("transform_roundtrip_under_rotation", () => {
+	A.setGravity(90, 1);
+	A.setRotate(true);
+	ev("updatePhi()");
+	const out = {}, back = {};
+	A.worldToScreen(500, 300, out);
+	assert.ok(out.y > 400 && Math.abs(out.x - 640) < 1e-6, "gravity-right point renders below center: " + out.x + "," + out.y);
+	A.screenToWorld(out.x, out.y, back);
+	approx(back.x, 500, 1e-6, "roundtrip x");
+	approx(back.y, 300, 1e-6, "roundtrip y");
+	A.setRotate(false);
+	ev("updatePhi()");
+	A.setGravity(180, 1);
+});
+
+test("stroke_fixed_spacing_independent_of_event_cadence", () => {
+	fresh();
+	A.EDIT.adaptive = false;
+	A.strokeBegin(100, 100);
+	let x = 100;
+	const steps = [3, 17, 6, 29, 11, 23, 7, 31, 5, 19, 13, 20];
+	for (const st of steps) { x += st; A.strokeMove(x, 100); }
+	A.strokeEnd(280, 100);
+	const along = A.GR.segs.filter((s) => s.na.y === 100 && s.nb.y === 100);
+	assert.ok(along.length >= 5, "segments placed: " + along.length);
+	for (const s of along) approx(s.len, 30, 1e-6, "spacing 30");
+});
+
+test("stroke_adaptive_snaps_to_node_in_window", () => {
+	fresh();
+	const start = A.addNodeXY(100, 100);
+	const target = A.addNodeXY(138, 100);
+	A.EDIT.adaptive = true;
+	A.strokeBegin(100, 100);
+	for (let x = 105; x <= 160; x += 5) A.strokeMove(x, 100);
+	A.strokeEnd(160, 100);
+	A.EDIT.adaptive = false;
+	const s = segBetween(start, target);
+	assert.ok(s, "snapped segment start->target");
+	approx(s.len, 38, 1e-6, "adaptive spacing in 0.6L..1.4L");
+});
+
+test("testB_tooltips_match_table", () => {
+	A.loadScene("B");
+	const center = nodeAt(400, 300);
+	const down = nodeAt(400, 360);
+	const seg = segBetween(center, down);
+	const st = A.segTipText(seg);
+	assert.ok(st.includes("drop=90.0"), "seg tip drop: " + st);
+	assert.ok(st.includes("potential=100.0"), "seg tip pot: " + st);
+	const nt = A.nodeTipText(center, 400, 300);
+	assert.ok(nt.includes("surface=10.0"), "node tip surface: " + nt);
+	assert.ok(nt.includes("fill=100.0%"), "node tip fill: " + nt);
+});
+
+test("hover_hit_prefers_node_over_segment", () => {
+	fresh();
+	const a = A.addNodeXY(100, 100);
+	const b = A.addNodeXY(200, 100);
+	A.addSegDisp(a, b, 100, 0);
+	A.updateHover(100, 100);
+	assert.strictEqual(A.HOV.node, a);
+	A.updateHover(150, 102);
+	assert.strictEqual(A.HOV.node, null);
+	assert.strictEqual(A.HOV.seg.na, a);
+});
+
+test("headless_ui_guards_do_not_throw", () => {
+	A.loadScene("A");
+	A.uiSyncGravity();
+	assert.strictEqual(A.GR.nodes.length, 20);
 });
 
 console.log("pass=" + passed + " fail=" + failed + " scripts=" + srcs.length);

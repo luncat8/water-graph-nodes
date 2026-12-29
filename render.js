@@ -1,0 +1,196 @@
+// owns: canvas drawing and screen<->world transform
+// edit for: tiles/particles/fill
+const VIEW = { rotate: false, cw: 1280, ch: 800, dpr: 1, phi: 0, cos: 1, sin: 0 };
+const FLOW_COLORS = ["#41506b", "#3f7fbf", "#57c8ff", "#ffb35c"];
+const _w2s = { x: 0, y: 0 };
+let cv = null, ctx = null, _lastTs = 0, _frameNo = 0;
+function setRotate(on) {
+	VIEW.rotate = !!on;
+}
+function resizeView() {
+	if (!cv) return;
+	VIEW.dpr = Math.min(window.devicePixelRatio || 1, 2);
+	VIEW.cw = window.innerWidth;
+	VIEW.ch = window.innerHeight;
+	cv.width = Math.round(VIEW.cw * VIEW.dpr);
+	cv.height = Math.round(VIEW.ch * VIEW.dpr);
+	cv.style.width = VIEW.cw + "px";
+	cv.style.height = VIEW.ch + "px";
+}
+function initRender() {
+	if (typeof document === "undefined") return;
+	cv = $("c");
+	ctx = cv.getContext("2d");
+	resizeView();
+	window.addEventListener("resize", resizeView);
+}
+function updatePhi() {
+	VIEW.phi = VIEW.rotate && GRAV.s > 0 ? Math.atan2(GRAV.dx, GRAV.dy) : 0;
+	VIEW.cos = Math.cos(VIEW.phi);
+	VIEW.sin = Math.sin(VIEW.phi);
+}
+function worldToScreen(x, y, out) {
+	const rx = x - CFG.W * 0.5, ry = y - CFG.H * 0.5;
+	out.x = VIEW.cw * 0.5 + VIEW.cos * rx - VIEW.sin * ry;
+	out.y = VIEW.ch * 0.5 + VIEW.sin * rx + VIEW.cos * ry;
+	return out;
+}
+function screenToWorld(x, y, out) {
+	const rx = x - VIEW.cw * 0.5, ry = y - VIEW.ch * 0.5;
+	out.x = VIEW.cos * rx + VIEW.sin * ry + CFG.W * 0.5;
+	out.y = -VIEW.sin * rx + VIEW.cos * ry + CFG.H * 0.5;
+	return out;
+}
+function validateSel() {
+	if (typeof SEL === "undefined") return;
+	if (SEL.node && !GR.nodeById.has(SEL.node.id)) SEL.node = null;
+	if (SEL.seg && !GR.segById.has(SEL.seg.id)) SEL.seg = null;
+}
+function updateParticles(dt) {
+	if (!(dt > 0)) return;
+	for (let i = 0; i < GR.segs.length; i++) {
+		const s = GR.segs[i];
+		const rate = s.actRate;
+		if (Math.abs(rate) <= 1e-7 || s.len <= 0) continue;
+		const speed = clamp(8 + 0.02 * Math.abs(rate), 8, 160);
+		s.pPos += (rate > 0 ? 1 : -1) * dt * speed / s.len;
+		s.pPos -= Math.floor(s.pPos);
+	}
+}
+function flowBucket(rate) {
+	const a = Math.abs(rate);
+	if (a <= 1e-7) return 0;
+	if (a < 200) return 1;
+	if (a < 1500) return 2;
+	return 3;
+}
+function draw() {
+	if (!ctx) return;
+	validateSel();
+	updatePhi();
+	ctx.setTransform(VIEW.dpr, 0, 0, VIEW.dpr, 0, 0);
+	ctx.fillStyle = "#0b1220";
+	ctx.fillRect(0, 0, VIEW.cw, VIEW.ch);
+	const effDx = GRAV.s > 0 ? GRAV.dx : 0, effDy = GRAV.s > 0 ? GRAV.dy : 1;
+	const downX = VIEW.cos * effDx - VIEW.sin * effDy;
+	const downY = VIEW.sin * effDx + VIEW.cos * effDy;
+	const downAngle = Math.atan2(-downX, downY);
+	const reach = Math.hypot(VIEW.cw, VIEW.ch) * 0.5;
+	const kx0 = Math.floor((CFG.W * 0.5 - reach) / CFG.W);
+	const kx1 = Math.floor((CFG.W * 0.5 + reach) / CFG.W);
+	const ky0 = Math.floor((CFG.H * 0.5 - reach) / CFG.H);
+	const ky1 = Math.floor((CFG.H * 0.5 + reach) / CFG.H);
+	for (let ky = ky0; ky <= ky1; ky++) {
+		for (let kx = kx0; kx <= kx1; kx++) {
+			const tx = kx * CFG.W, ty = ky * CFG.H;
+			ctx.strokeStyle = "rgba(255,255,255,0.07)";
+			ctx.lineWidth = 1;
+			ctx.beginPath();
+			worldToScreen(tx, ty, _w2s); ctx.moveTo(_w2s.x, _w2s.y);
+			worldToScreen(tx + CFG.W, ty, _w2s); ctx.lineTo(_w2s.x, _w2s.y);
+			worldToScreen(tx + CFG.W, ty + CFG.H, _w2s); ctx.lineTo(_w2s.x, _w2s.y);
+			worldToScreen(tx, ty + CFG.H, _w2s); ctx.lineTo(_w2s.x, _w2s.y);
+			ctx.closePath();
+			ctx.stroke();
+			ctx.lineWidth = 2;
+			for (let i = 0; i < GR.segs.length; i++) {
+				const s = GR.segs[i];
+				const ax = s.na.x + tx, ay = s.na.y + ty;
+				worldToScreen(ax, ay, _w2s);
+				const sx1 = _w2s.x, sy1 = _w2s.y;
+				worldToScreen(ax + s.dx, ay + s.dy, _w2s);
+				const sx2 = _w2s.x, sy2 = _w2s.y;
+				if ((sx1 < -60 && sx2 < -60) || (sx1 > VIEW.cw + 60 && sx2 > VIEW.cw + 60) || (sy1 < -60 && sy2 < -60) || (sy1 > VIEW.ch + 60 && sy2 > VIEW.ch + 60)) continue;
+				ctx.strokeStyle = FLOW_COLORS[flowBucket(s.actRate)];
+				ctx.beginPath();
+				ctx.moveTo(sx1, sy1);
+				ctx.lineTo(sx2, sy2);
+				ctx.stroke();
+				if (typeof SEL !== "undefined" && SEL.seg === s) {
+					ctx.strokeStyle = "#ffd75c";
+					ctx.lineWidth = 5;
+					ctx.stroke();
+					ctx.lineWidth = 2;
+				}
+				const rate = Math.abs(s.actRate);
+				if (rate > 1e-7) {
+					const count = 1 + Math.min(3, Math.floor(rate / 800));
+					ctx.fillStyle = "#dff4ff";
+					for (let j = 0; j < count; j++) {
+						let frac = s.pPos + j / count;
+						if (frac >= 1) frac -= 1;
+						worldToScreen(ax + s.dx * frac, ay + s.dy * frac, _w2s);
+						if (_w2s.x < -4 || _w2s.x > VIEW.cw + 4 || _w2s.y < -4 || _w2s.y > VIEW.ch + 4) continue;
+						ctx.beginPath();
+						ctx.arc(_w2s.x, _w2s.y, 2, 0, 6.2832);
+						ctx.fill();
+					}
+				}
+			}
+			for (let i = 0; i < GR.nodes.length; i++) {
+				const n = GR.nodes[i];
+				worldToScreen(n.x + tx, n.y + ty, _w2s);
+				const sx = _w2s.x, sy = _w2s.y;
+				if (sx < -n.r - 40 || sx > VIEW.cw + n.r + 40 || sy < -n.r - 40 || sy > VIEW.ch + n.r + 40) continue;
+				ctx.beginPath();
+				ctx.arc(sx, sy, n.r, 0, 6.2832);
+				ctx.fillStyle = "rgba(10,18,32,0.92)";
+				ctx.fill();
+				ctx.strokeStyle = "#9fb6d9";
+				ctx.lineWidth = 1.5;
+				ctx.stroke();
+				// surface offset (0.5-fill)*diameter along visual down: empty sits at the bottom edge, full floods the circle
+				if (n.water > 0) {
+					const surface = (0.5 - n.water / n.cap) * 2 * n.r;
+					ctx.save();
+					ctx.beginPath();
+					ctx.arc(sx, sy, n.r, 0, 6.2832);
+					ctx.clip();
+					ctx.translate(sx, sy);
+					ctx.rotate(downAngle);
+					ctx.fillStyle = "rgba(64,160,255,0.85)";
+					ctx.fillRect(-n.r, surface, 2 * n.r, n.r - surface);
+					ctx.strokeStyle = "#bfe6ff";
+					ctx.lineWidth = 1.5;
+					ctx.beginPath();
+					ctx.moveTo(-n.r, surface);
+					ctx.lineTo(n.r, surface);
+					ctx.stroke();
+					ctx.restore();
+				}
+				if (typeof SEL !== "undefined" && SEL.node === n) {
+					ctx.beginPath();
+					ctx.arc(sx, sy, n.r + 5, 0, 6.2832);
+					ctx.strokeStyle = "#ffd75c";
+					ctx.lineWidth = 2;
+					ctx.stroke();
+					ctx.fillStyle = "#ffe9a8";
+					ctx.font = "11px system-ui, sans-serif";
+					ctx.textAlign = "center";
+					ctx.fillText(Math.round(n.water) + "/" + Math.round(n.cap), sx, sy - n.r - 10);
+				} else if (typeof HOV !== "undefined" && HOV.node === n) {
+					ctx.beginPath();
+					ctx.arc(sx, sy, n.r + 3, 0, 6.2832);
+					ctx.strokeStyle = "#ffffff";
+					ctx.lineWidth = 1.5;
+					ctx.stroke();
+				}
+			}
+		}
+	}
+}
+function frameLoop(ts) {
+	requestAnimationFrame(frameLoop);
+	const dtReal = _lastTs ? clamp((ts - _lastTs) / 1000, 0, 0.1) : 0;
+	_lastTs = ts;
+	simAdvance(dtReal);
+	updateParticles(dtReal);
+	draw();
+	_frameNo++;
+	if (_frameNo % 20 === 0 && typeof refreshDiag === "function") refreshDiag();
+}
+function startLoop() {
+	_lastTs = 0;
+	requestAnimationFrame(frameLoop);
+}
+if (typeof module !== "undefined") module.exports = { VIEW, initRender, resizeView, setRotate, updatePhi, worldToScreen, screenToWorld, updateParticles, draw, startLoop };

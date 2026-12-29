@@ -7,15 +7,67 @@
 <style>
 	html, body { margin: 0; height: 100%; overflow: hidden; background: #0b1220; color: #dbe7ff; font: 13px system-ui, sans-serif; }
 	#c { position: fixed; inset: 0; display: block; touch-action: none; }
+	.panel { background: rgba(10,17,30,.85); border: 1px solid #263650; border-radius: 8px; padding: 8px; }
+	#toolbar { position: fixed; top: 10px; left: 10px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; max-width: calc(100vw - 20px); z-index: 3; }
+	button, select, input { background: #16263f; color: #dbe7ff; border: 1px solid #35507a; border-radius: 5px; padding: 4px 7px; font: inherit; }
+	input[type="number"] { width: 58px; }
+	#injMin, #injMax { width: 48px; }
+	label { display: inline-flex; gap: 3px; align-items: center; }
+	#gravWrap { position: fixed; left: 10px; bottom: 10px; z-index: 3; text-align: center; }
+	#grav { display: block; width: 140px; height: 140px; touch-action: none; cursor: pointer; }
+	#gravVal { margin-top: 2px; font-variant-numeric: tabular-nums; }
+	#diag { position: fixed; top: 10px; right: 10px; z-index: 3; font: 12px ui-monospace, monospace; white-space: pre; }
+	#tip { position: fixed; z-index: 4; pointer-events: none; font: 12px ui-monospace, monospace; white-space: pre-line; }
+	#tip[hidden], #diag[hidden] { display: none; }
 </style>
 </head>
 <body>
-<div id="app"><canvas id="c"></canvas></div>
+<div id="app"><canvas id="c" width="1280" height="800"></canvas></div>
+<div id="toolbar" class="panel">
+	<button id="btnPause" type="button">Pause</button>
+	<button id="btnReset" type="button">Reset</button>
+	<label>Speed
+		<select id="speedSel">
+			<option value="0.25">0.25×</option>
+			<option value="0.5">0.5×</option>
+			<option value="1" selected>1×</option>
+			<option value="2">2×</option>
+			<option value="4">4×</option>
+		</select>
+	</label>
+	<label>Scene
+		<select id="sceneSel">
+			<option value="empty">Empty</option>
+			<option value="A" selected>Test A</option>
+			<option value="B">Test B</option>
+		</select>
+	</label>
+	<button id="btnInject" type="button">Inject random</button>
+	<input id="injAmt" type="number" value="200" min="0" step="10" title="Injection amount, px³">
+	<label><input id="chkRange" type="checkbox"> Range
+		<input id="injMin" type="number" value="100" min="0" step="10" title="Random amount minimum">
+		<input id="injMax" type="number" value="300" min="0" step="10" title="Random amount maximum">
+	</label>
+	<span id="injMsg"></span>
+	<label><input id="chkRotate" type="checkbox"> Rotate</label>
+	<label><input id="chkAdaptive" type="checkbox"> Adaptive</label>
+	<label><input id="chkDiag" type="checkbox"> Diagnostics</label>
+</div>
+<div id="gravWrap" class="panel">
+	<canvas id="grav" width="140" height="140"></canvas>
+	<div id="gravVal">180° · 100%</div>
+</div>
+<div id="diag" class="panel" hidden></div>
+<div id="tip" class="panel" hidden></div>
 <script src="config.js"></script>
 <script src="torus.js"></script>
 <script src="graph.js"></script>
 <script src="gravity.js"></script>
 <script src="sim.js"></script>
 <script src="scenes.js"></script>
+<script src="render.js"></script>
+<script src="ui.js"></script>
+<script src="input.js"></script>
+<script src="main.js"></script>
 </body>
 </html>

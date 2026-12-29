@@ -1,0 +1,163 @@
+// owns: DOM controls, gravity widget, tooltips, diagnostics
+// edit for: panel text/bindings
+let elPause = null, elReset = null, elSpeed = null, elScene = null;
+let elInjAmt = null, elInjMin = null, elInjMax = null, elChkRange = null, elInject = null, elInjMsg = null;
+let elGrav = null, elGravCtx = null, elGravVal = null;
+let elChkRotate = null, elChkAdaptive = null, elChkDiag = null, elDiag = null, elTip = null;
+function fmt(v, d) {
+	return v.toFixed(d === undefined ? 1 : d);
+}
+function uiSyncPause() {
+	if (elPause) elPause.textContent = SIM.paused ? "Resume" : "Pause";
+}
+function drawGravity() {
+	if (!elGravCtx) return;
+	const g = elGravCtx;
+	g.clearRect(0, 0, 140, 140);
+	g.strokeStyle = "#5b7ca8";
+	g.lineWidth = 1.5;
+	g.beginPath(); g.arc(70, 70, 62, 0, 6.2832); g.stroke();
+	g.strokeStyle = "rgba(255,255,255,0.18)";
+	g.beginPath(); g.arc(70, 70, CFG.controlDead * 62 / CFG.controlMax, 0, 6.2832); g.stroke();
+	g.beginPath(); g.moveTo(70, 8); g.lineTo(70, 132); g.moveTo(8, 70); g.lineTo(132, 70); g.stroke();
+	g.fillStyle = "#9fb6d9";
+	g.font = "10px system-ui, sans-serif";
+	g.textAlign = "center";
+	g.fillText("0°", 70, 18);
+	g.fillText("180°", 70, 130);
+	g.fillText("90°", 124, 73);
+	g.fillText("270°", 16, 73);
+	const deadR = CFG.controlDead * 62 / CFG.controlMax;
+	const dist = GRAV.s > 0 ? deadR + GRAV.s * (62 - deadR) : 0;
+	const kx = 70 + GRAV.dx * dist, ky = 70 + GRAV.dy * dist;
+	g.beginPath();
+	g.arc(kx, ky, 6, 0, 6.2832);
+	g.fillStyle = "#ffd75c";
+	g.fill();
+	g.strokeStyle = "#0b1220";
+	g.stroke();
+	if (elGravVal) elGravVal.textContent = GRAV.s <= 0 ? "flat" : Math.round(GRAV.thetaDeg) + "° · " + Math.round(GRAV.s * 100) + "%";
+}
+function uiSyncGravity() {
+	if (typeof document === "undefined") return;
+	drawGravity();
+}
+function nodeTipText(node, copyX, copyY) {
+	const depth = node.water / node.area;
+	const elev = -GRAV.s * CFG.slopeK * ((copyX - CFG.W * 0.5) * GRAV.dx + (copyY - CFG.H * 0.5) * GRAV.dy);
+	return "node #" + node.id +
+		"\nvolume=" + fmt(node.water, 0) + " capacity=" + fmt(node.cap, 0) +
+		"\nfill=" + fmt(node.water / node.cap * 100, 1) + "% area=" + fmt(node.area, 1) +
+		"\ndepth=" + fmt(depth) + " terrain=" + fmt(elev) +
+		"\nsurface=" + fmt(elev + depth);
+}
+function segTipText(seg) {
+	const drop = dropOf(seg);
+	const pot = drop + seg.na.water / seg.na.area - seg.nb.water / seg.nb.area;
+	const dir = seg.actRate > 1e-7 ? "A->B" : seg.actRate < -1e-7 ? "B->A" : "none";
+	return "segment #" + seg.id + " " + seg.na.id + "->" + seg.nb.id + " " + dir +
+		"\nlength=" + fmt(seg.len) + " resistance=" + seg.res.toExponential(2) +
+		"\ndrop=" + fmt(drop) + " potential=" + fmt(pot) +
+		"\nproposed=" + fmt(pot / seg.res, 0) + "/s actual=" + fmt(seg.actRate, 0) + "/s";
+}
+function uiHideTip() {
+	if (elTip) elTip.hidden = true;
+}
+function uiHoverTip(clientX, clientY) {
+	if (!elTip) return;
+	let text = null;
+	if (HOV.node) text = nodeTipText(HOV.node, HOV.nx, HOV.ny);
+	else if (HOV.seg) text = segTipText(HOV.seg);
+	if (!text) {
+		elTip.hidden = true;
+		return;
+	}
+	elTip.textContent = text;
+	elTip.hidden = false;
+	let lx = clientX + 14, ly = clientY + 14;
+	if (lx + 250 > window.innerWidth) lx = clientX - 260;
+	if (ly + 110 > window.innerHeight) ly = clientY - 120;
+	elTip.style.left = lx + "px";
+	elTip.style.top = ly + "px";
+}
+function refreshDiag() {
+	if (!elDiag) return;
+	fillTotals(TOT);
+	const lines = [
+		"water=" + fmt(TOT.total, 1) + " initial=" + fmt(SIM.initial, 1),
+		"injected=" + fmt(SIM.injected, 1) + " removed=" + fmt(SIM.removed, 1),
+		"nodes=" + GR.nodes.length + " segments=" + GR.segs.length,
+		"steps=" + SIM.steps + " maxWater=" + fmt(SIM.maxTotal, 1),
+		"conservationErr=" + TOT.err.toExponential(2),
+		"violations cap=" + SIM.capViol + " neg=" + SIM.negViol
+	];
+	if (typeof SEL !== "undefined" && SEL.node && GR.nodeById.has(SEL.node.id)) {
+		lines.push("selected node #" + SEL.node.id + " fill=" + fmt(SEL.node.water / SEL.node.cap * 100, 1) + "% " + fmt(SEL.node.water, 0) + "/" + fmt(SEL.node.cap, 0));
+	} else if (typeof SEL !== "undefined" && SEL.seg && GR.segById.has(SEL.seg.id)) {
+		lines.push("selected segment #" + SEL.seg.id + " actual=" + fmt(SEL.seg.actRate, 0) + "/s");
+	}
+	elDiag.textContent = lines.join("\n");
+}
+function initUi() {
+	if (typeof document === "undefined") return;
+	elPause = $("btnPause");
+	elReset = $("btnReset");
+	elSpeed = $("speedSel");
+	elScene = $("sceneSel");
+	elInjAmt = $("injAmt");
+	elInjMin = $("injMin");
+	elInjMax = $("injMax");
+	elChkRange = $("chkRange");
+	elInjMsg = $("injMsg");
+	elInject = $("btnInject");
+	elGrav = $("grav");
+	elGravCtx = elGrav.getContext("2d");
+	elGravVal = $("gravVal");
+	elChkRotate = $("chkRotate");
+	elChkAdaptive = $("chkAdaptive");
+	elChkDiag = $("chkDiag");
+	elDiag = $("diag");
+	elTip = $("tip");
+	elPause.onclick = () => { SIM.paused = !SIM.paused; uiSyncPause(); };
+	elReset.onclick = () => loadScene(elScene.value);
+	elSpeed.onchange = () => { SIM.speed = parseFloat(elSpeed.value) || 1; };
+	elScene.onchange = () => loadScene(elScene.value);
+	elInjAmt.value = CFG.injectAmt;
+	elInject.onclick = () => {
+		let amt = parseFloat(elInjAmt.value);
+		if (!(amt > 0)) amt = CFG.injectAmt;
+		if (elChkRange.checked) {
+			const lo = parseFloat(elInjMin.value) || 0;
+			const hi = parseFloat(elInjMax.value) || lo;
+			amt = lo + Math.random() * Math.max(0, hi - lo);
+		}
+		const actual = injectRandom(amt);
+		elInjMsg.textContent = "+" + fmt(actual, 0) + " px³ of " + fmt(amt, 0);
+		refreshDiag();
+	};
+	elChkRotate.onchange = () => setRotate(elChkRotate.checked);
+	elChkAdaptive.onchange = () => { EDIT.adaptive = elChkAdaptive.checked; };
+	elChkDiag.onchange = () => {
+		elDiag.hidden = !elChkDiag.checked;
+		if (elChkDiag.checked) refreshDiag();
+	};
+	let gravDrag = false;
+	const gravFromEvent = (e) => {
+		const r = elGrav.getBoundingClientRect();
+		const px = (e.clientX - r.left) * (140 / r.width) - 70;
+		const py = (e.clientY - r.top) * (140 / r.height) - 70;
+		const k = CFG.controlMax / 62;
+		setGravityVec(px * k, py * k);
+		drawGravity();
+	};
+	elGrav.addEventListener("pointerdown", (e) => {
+		gravDrag = true;
+		elGrav.setPointerCapture(e.pointerId);
+		gravFromEvent(e);
+	});
+	elGrav.addEventListener("pointermove", (e) => { if (gravDrag) gravFromEvent(e); });
+	elGrav.addEventListener("pointerup", () => { gravDrag = false; });
+	uiSyncPause();
+	drawGravity();
+}
+if (typeof module !== "undefined") module.exports = { initUi, uiSyncPause, uiSyncGravity, drawGravity, nodeTipText, segTipText, uiHoverTip, uiHideTip, refreshDiag };
