@@ -110,6 +110,30 @@ function strokeLine(x1, y1, x2, y2, color, width) {
 	ctx.lineTo(x2, y2);
 	ctx.stroke();
 }
+// fraction of the pipe band below a gravity-perpendicular surface at distance u from A
+function pipeAreaFrac(u, x0, a, b) {
+	if (a <= 1e-12) return clamp((x0 + b * 0.5 - u) / b, 0, 1);
+	if (b <= 1e-12) return clamp((x0 + a - u) / a, 0, 1);
+	const lo = x0, hi = x0 + a, t1 = u - b * 0.5, t2 = u + b * 0.5;
+	let integral = 0;
+	const linLo = lo > t1 ? lo : t1, linHi = hi < t2 ? hi : t2;
+	if (linHi > linLo) integral += ((linHi - t1) * (linHi - t1) - (linLo - t1) * (linLo - t1)) / (2 * b);
+	const fullLo = lo > t2 ? lo : t2;
+	if (hi > fullLo) integral += hi - fullLo;
+	return clamp(integral / a, 0, 1);
+}
+// surface distance whose clipped area equals the true fill fraction
+function pipeSurfaceU(f, x0, a, b) {
+	if (f <= 0) return x0 + a + b * 0.5;
+	if (f >= 1) return x0 - b * 0.5;
+	let lo = x0 - b * 0.5, hi = x0 + a + b * 0.5;
+	for (let k = 0; k < 16; k++) {
+		const mid = (lo + hi) * 0.5;
+		if (pipeAreaFrac(mid, x0, a, b) > f) lo = mid;
+		else hi = mid;
+	}
+	return (lo + hi) * 0.5;
+}
 // Clip the water half-plane to the pipe band; its boundary is the free surface.
 function drawPipe(s, x1, y1, x2, y2, emphasized, downX, downY, downAngle) {
 	// pipe band and surface offset are world geometry, so they scale with zoom; hairlines stay screen-constant elsewhere
@@ -134,12 +158,18 @@ function drawPipe(s, x1, y1, x2, y2, emphasized, downX, downY, downAngle) {
 	ctx.fillStyle = "#3f8fd8";
 	const full = s.water >= s.cap;
 	if (full) ctx.fill();
-	// Flat gravity has no gradient; depth becomes the visual surface offset.
-	const gradient = GRAV.s * CFG.slopeK;
-	const surfaceOffset = (gradient > 0 ? s.h / gradient : s.h) * VIEW.zoom;
-	const anchorX = x1 - downX * surfaceOffset;
-	const anchorY = y1 - downY * surfaceOffset;
-	const reach = len + Math.hypot(VIEW.cw, VIEW.ch) + Math.abs(surfaceOffset) + width + 20;
+	// surface is placed for true area, not hydrostatic head: head puts ~half the band under water even when nearly empty on transverse pipes
+	const f = s.cap > 0 ? clamp(s.water / s.cap, 0, 1) : 0;
+	const px = dx / len, py = dy / len;
+	const pg = px * downX + py * downY;
+	const qg = -py * downX + px * downY;
+	const a = Math.abs(pg) * len;
+	const b = Math.abs(qg) * waterWidth;
+	const x0 = pg >= 0 ? 0 : -a;
+	const u = pipeSurfaceU(f, x0, a, b);
+	const anchorX = x1 + downX * u;
+	const anchorY = y1 + downY * u;
+	const reach = len + Math.hypot(VIEW.cw, VIEW.ch) + Math.abs(u) + width + 20;
 	ctx.translate(anchorX, anchorY);
 	ctx.rotate(downAngle);
 	if (!full) ctx.fillRect(-reach, 0, 2 * reach, reach);
@@ -302,4 +332,4 @@ function startLoop() {
 	_lastTs = 0;
 	requestAnimationFrame(frameLoop);
 }
-if (typeof module !== "undefined") module.exports = { VIEW, initRender, resizeView, setRotate, updatePhi, worldToScreen, screenToWorld, panBy, resetView, zoomAt, flowArrowsOn, flowParticlesOn, updateParticles, draw, startLoop };
+if (typeof module !== "undefined") module.exports = { VIEW, initRender, resizeView, setRotate, updatePhi, worldToScreen, screenToWorld, panBy, resetView, zoomAt, flowArrowsOn, flowParticlesOn, updateParticles, draw, startLoop, pipeAreaFrac, pipeSurfaceU };

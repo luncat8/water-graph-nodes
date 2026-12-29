@@ -8,14 +8,23 @@
 	html, body { margin: 0; height: 100%; overflow: hidden; background: #0b1220; color: #dbe7ff; font: 13px system-ui, sans-serif; }
 	#c { position: fixed; inset: 0; display: block; touch-action: none; }
 	.panel { background: rgba(10,17,30,.85); border: 1px solid #263650; border-radius: 8px; padding: 8px; }
-	#toolbar { position: fixed; top: 10px; left: 10px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; max-width: calc(100vw - 20px); z-index: 3; }
+	#toolbar { position: fixed; top: 10px; left: 10px; display: flex; flex-wrap: wrap; gap: 6px; align-items: stretch; max-width: calc(100vw - 20px); z-index: 3; }
+	.group { display: inline-flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 5px 8px; border: 1px solid #263650; border-radius: 6px; }
+	.glabel { font-size: 10px; text-transform: uppercase; letter-spacing: .08em; color: #8fb0d8; }
+	.group.mode { border-color: #3f8fd8; background: rgba(63,143,216,.14); padding: 6px 10px; }
+	.group.mode .glabel { color: #bfe6ff; font-weight: 700; }
+	#btnModeNodes, #btnModePipes { padding: 6px 14px; font-weight: 700; font-size: 14px; }
+	#btnModeNodes.on, #btnModePipes.on { background: #2a6cb0; border-color: #57c8ff; color: #fff; }
+	.modeMsg { color: #9fb6d9; font-size: 11px; }
 	button, select, input { background: #16263f; color: #dbe7ff; border: 1px solid #35507a; border-radius: 5px; padding: 4px 7px; font: inherit; }
 	input[type="number"] { width: 58px; }
 	#injMin, #injMax { width: 48px; }
 	label { display: inline-flex; gap: 3px; align-items: center; }
 	#gravWrap { position: fixed; left: 10px; bottom: 10px; z-index: 3; text-align: center; }
+	#gravWrap .glabel { display: block; margin-bottom: 4px; text-align: left; }
 	#grav { display: block; width: 140px; height: 140px; touch-action: none; cursor: pointer; }
 	#gravVal { margin-top: 2px; font-variant-numeric: tabular-nums; }
+	.physRow { display: flex; justify-content: space-between; margin-top: 4px; }
 	#diag { position: fixed; top: 10px; right: 10px; z-index: 3; font: 12px ui-monospace, monospace; white-space: pre; }
 	#tip { position: fixed; z-index: 4; pointer-events: none; font: 12px ui-monospace, monospace; white-space: pre-line; }
 	#tip[hidden], #diag[hidden] { display: none; }
@@ -24,51 +33,70 @@
 <body>
 <div id="app"><canvas id="c" width="1280" height="800" title="Drag — pan · wheel / pinch — zoom · Ctrl+drag — draw · Double-click / Home — reset view · Shift+wheel — resize"></canvas></div>
 <div id="toolbar" class="panel">
-	<button id="btnPause" type="button">Pause</button>
-	<button id="btnReset" type="button">Reset</button>
-	<label>Speed
-		<select id="speedSel">
-			<option value="0.25">0.25×</option>
-			<option value="0.5">0.5×</option>
-			<option value="1" selected>1×</option>
-			<option value="2">2×</option>
-			<option value="4">4×</option>
-		</select>
-	</label>
-	<label>Scene
-		<select id="sceneSel">
+	<div class="group mode" role="group" aria-label="Mode">
+		<span class="glabel">Mode</span>
+		<button id="btnModeNodes" type="button" aria-pressed="true" title="Water lives in nodes">Nodes</button>
+		<button id="btnModePipes" type="button" aria-pressed="false" title="Water lives in pipes; junctions are zero-volume">Pipes</button>
+		<span id="modeMsg" class="modeMsg">Water in nodes</span>
+	</div>
+	<div class="group" role="group" aria-label="Simulate">
+		<span class="glabel">Simulate</span>
+		<button id="btnPause" type="button">Pause</button>
+		<label>Speed
+			<select id="speedSel">
+				<option value="0.25">0.25×</option>
+				<option value="0.5">0.5×</option>
+				<option value="1" selected>1×</option>
+				<option value="2">2×</option>
+				<option value="4">4×</option>
+			</select>
+		</label>
+	</div>
+	<div class="group" role="group" aria-label="Scene">
+		<span class="glabel">Scene</span>
+		<select id="sceneSel" title="Scene">
 			<option value="empty">Empty</option>
 			<option value="A" selected>Test A</option>
 			<option value="B">Test B</option>
 			<option value="C">Test C (demo)</option>
 		</select>
-	</label>
-	<label>Slope <input id="slopeInp" type="number" value="1.5" min="0" step="0.1" title="Virtual elevation drop per px along gravity"></label>
-	<label>Resist <input id="resInp" type="number" value="0.0006" min="0.000001" step="0.0001" title="Hydraulic resistance per px of segment length"></label>
-	<label>Spacing <input id="spacingInp" type="number" value="30" min="5" max="100" step="1" title="Node spacing along a drawn path, px"></label>
-	<button id="btnInject" type="button">Inject random</button>
-	<input id="injAmt" type="number" value="200" min="0" step="10" title="Injection amount, px³">
-	<label><input id="chkRange" type="checkbox"> Range
-		<input id="injMin" type="number" value="100" min="0" step="10" title="Random amount minimum">
-		<input id="injMax" type="number" value="300" min="0" step="10" title="Random amount maximum">
-	</label>
-	<span id="injMsg"></span>
-	<button id="btnSave" type="button">Save</button>
-	<button id="btnLoad" type="button">Load</button>
-	<button id="btnFill" type="button" title="Fill selected node to capacity">Fill sel</button>
-	<button id="btnEmpty" type="button" title="Empty selected node">Empty sel</button>
-	<label><input id="chkRotate" type="checkbox"> Rotate</label>
-	<label><input id="chkAdaptive" type="checkbox"> Adaptive</label>
-	<label><input id="chkRain" type="checkbox"> Rain</label>
-	<label><input id="chkSegMode" type="checkbox" title="Water lives in pipes; junctions are zero-volume"> Pipes</label>
-	<label><input id="chkFreeSurface" type="checkbox" checked title="Show the free-surface line on pipes in segment mode"> Free-surface line</label>
-	<label><input id="chkArrows" type="checkbox" checked title="Arrowheads mid-segment, pointing along flow"> Flow arrows</label>
-	<label><input id="chkParticles" type="checkbox" checked title="Moving dots along flowing segments"> Flow particles</label>
-	<label><input id="chkDiag" type="checkbox"> Diagnostics</label>
+		<button id="btnReset" type="button" title="Reload current scene">Reset</button>
+		<button id="btnSave" type="button">Save</button>
+		<button id="btnLoad" type="button">Load</button>
+	</div>
+	<div class="group" role="group" aria-label="Water">
+		<span class="glabel">Water</span>
+		<button id="btnInject" type="button">Inject</button>
+		<input id="injAmt" type="number" value="200" min="0" step="10" title="Injection amount, px³">
+		<label><input id="chkRange" type="checkbox"> Range
+			<input id="injMin" type="number" value="100" min="0" step="10" title="Random amount minimum">
+			<input id="injMax" type="number" value="300" min="0" step="10" title="Random amount maximum">
+		</label>
+		<button id="btnFill" type="button" title="Fill selected node to capacity">Fill node</button>
+		<button id="btnEmpty" type="button" title="Empty selected node">Empty node</button>
+		<label><input id="chkRain" type="checkbox"> Rain</label>
+		<span id="injMsg"></span>
+	</div>
+	<div class="group" role="group" aria-label="Draw">
+		<span class="glabel">Draw</span>
+		<label>Spacing <input id="spacingInp" type="number" value="30" min="5" max="100" step="1" title="Node spacing along a drawn path, px"></label>
+		<label><input id="chkAdaptive" type="checkbox"> Adaptive</label>
+	</div>
+	<div class="group" role="group" aria-label="View">
+		<span class="glabel">View</span>
+		<label><input id="chkRotate" type="checkbox"> Rotate</label>
+		<label><input id="chkFreeSurface" type="checkbox" checked title="Show the free-surface line on pipes in pipe mode"> Free-surface</label>
+		<label><input id="chkArrows" type="checkbox" checked title="Arrowheads mid-segment, pointing along flow"> Arrows</label>
+		<label><input id="chkParticles" type="checkbox" checked title="Moving dots along flowing segments"> Particles</label>
+		<label><input id="chkDiag" type="checkbox"> Diagnostics</label>
+	</div>
 </div>
 <div id="gravWrap" class="panel">
+	<span class="glabel">Physics · Gravity</span>
 	<canvas id="grav" width="140" height="140"></canvas>
 	<div id="gravVal">180° · 100%</div>
+	<div class="physRow"><label>Slope <input id="slopeInp" type="number" value="1.5" min="0" step="0.1" title="Virtual elevation drop per px along gravity"></label></div>
+	<div class="physRow"><label>Resist <input id="resInp" type="number" value="0.0006" min="0.000001" step="0.0001" title="Hydraulic resistance per px of segment length"></label></div>
 </div>
 <div id="diag" class="panel" hidden></div>
 <div id="tip" class="panel" hidden></div>

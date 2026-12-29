@@ -5,7 +5,7 @@ let elSlope = null, elRes = null, elSpacing = null;
 let elInjAmt = null, elInjMin = null, elInjMax = null, elChkRange = null, elInject = null, elInjMsg = null;
 let elGrav = null, elGravCtx = null, elGravVal = null;
 let elChkRotate = null, elChkAdaptive = null, elChkDiag = null, elDiag = null, elTip = null, elChkRain = null;
-let elFill = null, elEmpty = null, elSave = null, elLoad = null, elChkSeg = null, elChkFreeSurface = null;
+let elFill = null, elEmpty = null, elSave = null, elLoad = null, elModeNodes = null, elModePipes = null, elModeMsg = null, elChkFreeSurface = null;
 let elChkArrows = null, elChkParticles = null;
 function fmt(v, d) {
 	return v.toFixed(d === undefined ? 1 : d);
@@ -46,7 +46,23 @@ function uiSyncGravity() {
 	drawGravity();
 }
 function uiSyncMode() {
-	if (elChkSeg) elChkSeg.checked = CFG.segMode;
+	if (elModeNodes) {
+		elModeNodes.setAttribute("aria-pressed", CFG.segMode ? "false" : "true");
+		elModeNodes.classList.toggle("on", !CFG.segMode);
+	}
+	if (elModePipes) {
+		elModePipes.setAttribute("aria-pressed", CFG.segMode ? "true" : "false");
+		elModePipes.classList.toggle("on", CFG.segMode);
+	}
+	if (elModeMsg) elModeMsg.textContent = CFG.segMode ? "Water in pipes" : "Water in nodes";
+	if (elFill) {
+		elFill.textContent = CFG.segMode ? "Fill pipe" : "Fill node";
+		elFill.title = CFG.segMode ? "Fill selected pipe to capacity" : "Fill selected node to capacity";
+	}
+	if (elEmpty) {
+		elEmpty.textContent = CFG.segMode ? "Empty pipe" : "Empty node";
+		elEmpty.title = CFG.segMode ? "Empty selected pipe" : "Empty selected node";
+	}
 	if (elChkFreeSurface) elChkFreeSurface.checked = CFG.showFreeSurface;
 	if (elChkArrows) elChkArrows.checked = flowArrowsOn();
 	if (elChkParticles) elChkParticles.checked = flowParticlesOn();
@@ -151,7 +167,9 @@ function initUi() {
 	elSave = $("btnSave");
 	elLoad = $("btnLoad");
 	elChkRain = $("chkRain");
-	elChkSeg = $("chkSegMode");
+	elModeNodes = $("btnModeNodes");
+	elModePipes = $("btnModePipes");
+	elModeMsg = $("modeMsg");
 	elChkFreeSurface = $("chkFreeSurface");
 	elChkFreeSurface.checked = CFG.showFreeSurface;
 	elChkArrows = $("chkArrows");
@@ -205,12 +223,14 @@ function initUi() {
 		refreshDiag();
 	};
 	elChkRain.onchange = () => { SIM.rain = elChkRain.checked; SIM.rainAcc = 0; };
-	elChkSeg.onchange = () => {
-		const lost = switchSegMode(elChkSeg.checked);
+	const setMode = (on) => {
+		const lost = switchSegMode(on);
 		elInjMsg.textContent = lost > 0 ? "mode switched; " + fmt(lost, 0) + " px³ had no room and was removed" : "mode: " + (CFG.segMode ? "pipes" : "nodes");
 		uiSyncMode();
 		refreshDiag();
 	};
+	elModeNodes.onclick = () => setMode(false);
+	elModePipes.onclick = () => setMode(true);
 	elChkFreeSurface.onchange = () => { CFG.showFreeSurface = elChkFreeSurface.checked; };
 	// each solver remembers its own choice; pipe mode starts with both off (config defaults)
 	elChkArrows.onchange = () => { if (CFG.segMode) CFG.pipeShowArrows = elChkArrows.checked; else CFG.showArrows = elChkArrows.checked; };
@@ -239,6 +259,7 @@ function initUi() {
 	elGrav.addEventListener("pointerup", () => { gravDrag = false; });
 	// blur keeps Space on the canvas after a toolbar click
 	$("toolbar").addEventListener("click", (e) => { if (e.target.tagName === "BUTTON") e.target.blur(); });
+	uiSyncMode();
 	uiSyncPause();
 	drawGravity();
 }
