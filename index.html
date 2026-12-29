@@ -3,11 +3,19 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title></title>
+<title>Water Graph Nodes</title>
+<style>
+	html, body { margin: 0; height: 100%; overflow: hidden; background: #0b1220; color: #dbe7ff; font: 13px system-ui, sans-serif; }
+	#c { position: fixed; inset: 0; display: block; touch-action: none; }
+</style>
 </head>
 <body>
-<div id="app">
-  <canvas id="c"></canvas>
-</div>
+<div id="app"><canvas id="c"></canvas></div>
+<script src="config.js"></script>
+<script src="torus.js"></script>
+<script src="graph.js"></script>
+<script src="gravity.js"></script>
+<script src="sim.js"></script>
+<script src="scenes.js"></script>
 </body>
 </html>

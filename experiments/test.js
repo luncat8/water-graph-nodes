@@ -1,0 +1,427 @@
+"use strict";
+const fs = require("fs");
+const path = require("path");
+const vm = require("vm");
+const assert = require("assert");
+const root = path.join(__dirname, "..");
+const html = fs.readFileSync(path.join(root, "index.html"), "utf8");
+const srcs = Array.from(html.matchAll(/<script src="([^"]+)"/g), (m) => m[1]);
+const sandbox = { console };
+sandbox.window = sandbox;
+sandbox.globalThis = sandbox;
+vm.createContext(sandbox);
+for (const src of srcs) vm.runInContext(fs.readFileSync(path.join(root, src), "utf8"), sandbox, { filename: src });
+const ev = (c) => vm.runInContext(c, sandbox);
+const A = ev("({CFG,GR,GRAV,SIM,HIT,segSegHit,addNodeXY,addSegDisp,findSegBetween,clearGraph,mergeNodes,resizeNode,nearestNodeAt,addDrawSeg,setGravity,setGravityVec,dropOf,loadScene,simStep,simResetTotals,totalWater,fillTotals,injectTo,injectRandom})");
+let passed = 0, failed = 0;
+function test(name, fn) {
+	try { fn(); passed++; console.log("ok " + name); }
+	catch (e) { failed++; console.log("FAIL " + name + " :: " + e.message); }
+}
+function approx(a, b, tol, label) {
+	assert.ok(Math.abs(a - b) <= tol, (label || "value") + " " + a + " != " + b + " tol=" + tol);
+}
+function nodeAt(x, y) {
+	return A.GR.nodes.find((n) => Math.abs(n.x - x) < 1e-9 && Math.abs(n.y - y) < 1e-9);
+}
+function segBetween(a, b) {
+	return A.GR.segs.find((s) => (s.na === a && s.nb === b) || (s.na === b && s.nb === a));
+}
+function fresh() {
+	A.clearGraph();
+	A.setGravity(180, 1);
+	A.SIM.paused = false;
+	A.SIM.speed = 1;
+}
+function err() {
+	return A.fillTotals({}).err;
+}
+function invariants() {
+	const seen = new Set();
+	for (const s of A.GR.segs) {
+		assert.ok(s.na !== s.nb, "self loop");
+		assert.ok(s.len > 1e-9, "zero length");
+		const wx = ((s.na.x + s.dx) % 800 + 800) % 800;
+		const wy = ((s.na.y + s.dy) % 600 + 600) % 600;
+		approx(wx, s.nb.x, 1e-6, "wrap x");
+		approx(wy, s.nb.y, 1e-6, "wrap y");
+		const k1 = [s.na.id, s.nb.id, Math.round(s.dx * 1e6), Math.round(s.dy * 1e6)].join(",");
+		const k2 = [s.nb.id, s.na.id, Math.round(-s.dx * 1e6), Math.round(-s.dy * 1e6)].join(",");
+		assert.ok(!seen.has(k1) && !seen.has(k2), "duplicate segment " + k1);
+		seen.add(k1);
+	}
+}
+
+test("torus_segseghit_crossing", () => {
+	A.segSegHit(0, 0, 10, 0, 5, -5, 5, 5);
+	assert.ok(A.HIT.hit);
+	approx(A.HIT.t, 0.5, 1e-12, "t");
+	approx(A.HIT.x, 5, 1e-12, "x");
+	A.segSegHit(0, 0, 10, 0, 0, 5, 10, 5);
+	assert.ok(!A.HIT.hit, "parallel must miss");
+});
+
+test("node_derived_area_capacity", () => {
+	fresh();
+	const n = A.addNodeXY(10, 10);
+	approx(n.area, Math.PI * 36, 1e-9, "area");
+	approx(n.cap, Math.PI * 36 * 10, 1e-9, "cap");
+});
+
+test("segment_dedup_reverse_and_period", () => {
+	fresh();
+	const a = A.addNodeXY(100, 100), b = A.addNodeXY(120, 100);
+	const s = A.addSegDisp(a, b, 20, 0);
+	assert.strictEqual(A.addSegDisp(b, a, -20, 0), s, "reversed dup");
+	assert.strictEqual(A.GR.segs.length, 1);
+	const s2 = A.addSegDisp(a, b, -780, 0);
+	assert.notStrictEqual(s2, s, "period displacement is distinct");
+	assert.strictEqual(A.GR.segs.length, 2);
+	assert.strictEqual(A.addSegDisp(a, a, 5, 0), null);
+	assert.strictEqual(A.addSegDisp(a, b, 0, 0), null);
+	invariants();
+});
+
+test("crossing_paths_share_one_node", () => {
+	fresh();
+	const a = A.addNodeXY(100, 300), b = A.addNodeXY(300, 300);
+	A.addSegDisp(a, b, 200, 0);
+	const start = A.addNodeXY(200, 200);
+	A.addDrawSeg(200, 200, 200, 400, start);
+	const shared = nodeAt(200, 300);
+	assert.ok(shared, "shared node at crossing");
+	const deg = A.GR.segs.filter((s) => s.na === shared || s.nb === shared).length;
+	assert.strictEqual(deg, 4, "degree 4");
+	let hSum = 0, vSum = 0;
+	for (const s of A.GR.segs) {
+		if (s.na.y === 300 && s.nb.y === 300) hSum += s.len;
+		if (s.na.x === 200 && s.nb.x === 200) vSum += s.len;
+	}
+	approx(hSum, 200, 1e-6, "horiz displacement preserved");
+	approx(vSum, 200, 1e-6, "vert displacement preserved");
+	invariants();
+});
+
+test("parallel_paths_stay_separate", () => {
+	fresh();
+	const s1 = A.addNodeXY(100, 300);
+	A.addDrawSeg(100, 300, 300, 300, s1);
+	const s2 = A.addNodeXY(100, 312);
+	const before = new Set(A.GR.nodes);
+	A.addDrawSeg(100, 312, 300, 312, s2);
+	for (const s of A.GR.segs) {
+		const pair = [s.na.y === 300, s.nb.y === 300, s.na.y === 312, s.nb.y === 312];
+		assert.ok(!(pair[0] && pair[3]) && !(pair[1] && pair[2]), "paths merged");
+	}
+	assert.ok(A.GR.nodes.some((n) => before.has(n)));
+	invariants();
+});
+
+function buildCross(reverse) {
+	fresh();
+	if (!reverse) {
+		A.addDrawSeg(100, 300, 300, 300, A.addNodeXY(100, 300));
+		A.addDrawSeg(200, 200, 200, 400, A.addNodeXY(200, 200));
+	} else {
+		A.addDrawSeg(200, 400, 200, 200, A.addNodeXY(200, 400));
+		A.addDrawSeg(300, 300, 100, 300, A.addNodeXY(300, 300));
+	}
+	const deg = new Map();
+	for (const s of A.GR.segs) {
+		deg.set(s.na, (deg.get(s.na) || 0) + 1);
+		deg.set(s.nb, (deg.get(s.nb) || 0) + 1);
+	}
+	const junctions = A.GR.nodes.filter((n) => deg.get(n) !== 2);
+	const jkey = (n) => n.x.toFixed(3) + "," + n.y.toFixed(3);
+	const edges = new Set();
+	for (const s of A.GR.segs) {
+		if (deg.get(s.na) === 2 && deg.get(s.nb) === 2) continue;
+		const startJ = deg.get(s.na) !== 2 ? s.na : s.nb;
+		let prevSeg = s, cur = s.na === startJ ? s.nb : s.na, len = s.len;
+		while (deg.get(cur) === 2) {
+			const nxt = A.GR.segs.find((q) => q !== prevSeg && (q.na === cur || q.nb === cur));
+			len += nxt.len;
+			cur = nxt.na === cur ? nxt.nb : nxt.na;
+			prevSeg = nxt;
+		}
+		edges.add([jkey(startJ), jkey(cur)].sort().join("|") + " len=" + len.toFixed(3));
+	}
+	return junctions.map(jkey).sort().join(";") + "#" + Array.from(edges).sort().join(";");
+}
+test("drawing_direction_equivalent_topology", () => {
+	const fwd = buildCross(false);
+	const rev = buildCross(true);
+	assert.strictEqual(fwd, rev);
+	invariants();
+});
+
+test("wrapped_segment_split_displacement_sums", () => {
+	fresh();
+	const a = A.addNodeXY(400, 570), b = A.addNodeXY(400, 0);
+	A.addSegDisp(a, b, 0, 30);
+	const start = A.addNodeXY(350, 585);
+	A.addDrawSeg(350, 585, 450, 585, start);
+	const shared = nodeAt(400, 585);
+	assert.ok(shared, "shared node on seam");
+	const s1 = segBetween(a, shared), s2 = segBetween(shared, b);
+	assert.ok(s1 && s2, "wrap pieces exist");
+	approx(Math.abs(s1.dy) + Math.abs(s2.dy), 30, 1e-9, "dy sum");
+	approx(s1.dy, 15, 1e-9, "piece1 dy");
+	approx(s2.dy, 15, 1e-9, "piece2 dy");
+	invariants();
+});
+
+test("merge_preserves_water_and_dedups", () => {
+	fresh();
+	const a = A.addNodeXY(100, 100), b = A.addNodeXY(104, 100), c = A.addNodeXY(200, 100);
+	a.water = 300;
+	b.water = 200;
+	const capSum = a.cap + b.cap, areaSum = a.area + b.area;
+	A.addSegDisp(a, c, 100, 0);
+	A.addSegDisp(b, c, 96, 0);
+	A.addSegDisp(a, b, 4, 0);
+	A.mergeNodes(a, b);
+	approx(a.water, 500, 1e-9, "water");
+	approx(a.cap, capSum, 1e-9, "cap");
+	approx(a.area, areaSum, 1e-9, "area");
+	assert.strictEqual(A.GR.nodes.length, 2);
+	assert.strictEqual(A.GR.segs.filter((s) => segBetween(s.na, s.nb) === s && ((s.na === a && s.nb === c) || (s.na === c && s.nb === a))).length, 1);
+	invariants();
+});
+
+test("resize_clamped_by_water", () => {
+	fresh();
+	const a = A.addNodeXY(100, 100);
+	a.water = 500;
+	const r = A.resizeNode(a, 1);
+	approx(a.area * 10, 500, 1e-6, "capacity at min radius");
+	assert.ok(r > 3.9 && r < 4.1, "min radius ~3.99 got " + r);
+	approx(a.water, 500, 1e-12, "water kept");
+	const r2 = A.resizeNode(a, 20);
+	assert.strictEqual(r2, 20);
+});
+
+test("testB_first_step_table", () => {
+	A.loadScene("B");
+	const center = nodeAt(400, 300);
+	assert.ok(center && center.water === center.cap, "center full");
+	const rows = [
+		{ b: 180, drop: 90, pot: 100 },
+		{ b: 100, drop: 15.634, pot: 25.634 },
+		{ b: 90, drop: 0, pot: 10 },
+		{ b: 80, drop: -15.634, pot: -5.634 }
+	];
+	const segs = {};
+	for (const row of rows) {
+		const rad = row.b * Math.PI / 180;
+		const nb = nodeAt(400 + 60 * Math.sin(rad), 300 - 60 * Math.cos(rad));
+		assert.ok(nb, "neighbor " + row.b);
+		segs[row.b] = segBetween(center, nb);
+		assert.ok(segs[row.b], "seg " + row.b);
+		approx(segs[row.b].len, 60, 1e-9, "len " + row.b);
+	}
+	A.simStep();
+	for (const row of rows) {
+		approx(segs[row.b].drop, row.drop, 0.01, "drop " + row.b);
+		approx(segs[row.b].pot, row.pot, 0.01, "pot " + row.b);
+	}
+	assert.ok(segs[180].actRate > segs[100].actRate, "180 > 100");
+	assert.ok(segs[100].actRate > segs[90].actRate, "100 > 90");
+	assert.ok(segs[90].actRate > 0, "90 flows");
+	assert.strictEqual(segs[80].actRate, 0, "80 no flow");
+	const nb80 = segs[80].nb !== center ? segs[80].nb : segs[80].na;
+	for (let i = 0; i < 600; i++) A.simStep();
+	assert.strictEqual(nb80.water, 0, "80 neighbor stays empty");
+	assert.ok(Math.abs(err()) < 1e-6, "conservation err=" + err());
+});
+
+test("testA_wrapped_circulation", () => {
+	A.loadScene("A");
+	assert.strictEqual(A.GR.nodes.length, 20);
+	assert.strictEqual(A.GR.segs.length, 20);
+	const top = nodeAt(400, 0), second = nodeAt(400, 30), last = nodeAt(400, 570);
+	assert.ok(top && second && last);
+	assert.strictEqual(A.GR.segs.filter((s) => segBetween(s.na, s.nb) === s && ((s.na === last && s.nb === top) || (s.na === top && s.nb === last))).length, 1, "one wrap segment");
+	A.simStep();
+	assert.ok(second.water > 0, "next node gets water on first step");
+	for (let i = 0; i < 299; i++) A.simStep();
+	let minRate = Infinity;
+	for (const s of A.GR.segs) minRate = Math.min(minRate, s.actRate);
+	assert.ok(minRate > 0, "all flows downhill after 300 steps, min=" + minRate);
+	assert.ok(Math.abs(err()) < 1e-6, "conservation err=" + err());
+	invariants();
+});
+
+test("conservation_5000_steps", () => {
+	fresh();
+	const c = A.addNodeXY(400, 300);
+	c.water = c.cap;
+	for (let i = 0; i < 8; i++) {
+		const rad = i * Math.PI / 4;
+		const n = A.addNodeXY(400 + 60 * Math.cos(rad), 300 + 60 * Math.sin(rad));
+		if (i % 2 === 0) n.water = n.cap * 0.5;
+		A.addSegDisp(c, n, n.x - c.x, n.y - c.y);
+	}
+	A.simResetTotals();
+	const t0 = A.totalWater();
+	for (let i = 0; i < 5000; i++) A.simStep();
+	approx(A.totalWater(), t0, 1e-6, "total after 5000");
+	assert.ok(Math.abs(err()) < 1e-6, "err=" + err());
+	assert.strictEqual(A.SIM.negViol, 0);
+	assert.strictEqual(A.SIM.capViol, 0);
+	for (const n of A.GR.nodes) assert.ok(n.water >= 0 && n.water <= n.cap + 1e-9, "bounds");
+});
+
+function buildFan(mode) {
+	fresh();
+	const c = A.addNodeXY(400, 300);
+	c.water = c.cap;
+	const pts = [[400, 360], [460, 300], [400, 240], [340, 300], [442, 342]];
+	const nbs = pts.map((p) => {
+		const n = A.addNodeXY(p[0], p[1]);
+		return n;
+	});
+	nbs[1].water = nbs[1].cap * 0.4;
+	nbs[3].water = nbs[3].cap * 0.2;
+	let order = [0, 1, 2, 3, 4];
+	if (mode === 1) order = order.slice().reverse();
+	for (const i of order) A.addSegDisp(c, nbs[i], nbs[i].x - c.x, nbs[i].y - c.y);
+	if (mode === 2) {
+		const s = A.GR.segs;
+		let seed = 42;
+		for (let i = s.length - 1; i > 0; i--) {
+			seed = (seed * 1103515245 + 12345) % 2147483648;
+			const j = seed % (i + 1);
+			const tmp = s[i]; s[i] = s[j]; s[j] = tmp;
+		}
+	}
+	for (let i = 0; i < 120; i++) A.simStep();
+	return A.GR.nodes.map((n) => n.id + ":" + n.water).join(",");
+}
+
+test("iteration_order_invariance", () => {
+	const base = buildFan(0).split(",").map((x) => parseFloat(x.split(":")[1]));
+	for (const mode of [1, 2]) {
+		const got = buildFan(mode).split(",").map((x) => parseFloat(x.split(":")[1]));
+		assert.strictEqual(got.length, base.length);
+		for (let i = 0; i < base.length; i++) approx(got[i], base[i], 1e-6, "mode " + mode + " node " + i);
+	}
+});
+
+test("endpoint_reversal_same_physics", () => {
+	function run(rev) {
+		fresh();
+		A.setGravity(180, 0);
+		const a = A.addNodeXY(100, 300), b = A.addNodeXY(160, 300);
+		a.water = a.cap;
+		A.simResetTotals();
+		const s = rev ? A.addSegDisp(b, a, -60, 0) : A.addSegDisp(a, b, 60, 0);
+		for (let i = 0; i < 10; i++) A.simStep();
+		return { wa: a.water, wb: b.water, rate: s.actRate };
+	}
+	const f = run(false), r = run(true);
+	approx(r.wa, f.wa, 1e-9, "wa");
+	approx(r.wb, f.wb, 1e-9, "wb");
+	approx(r.rate, -f.rate, 1e-9, "rate sign");
+});
+
+test("strict_full_node_rule", () => {
+	fresh();
+	const src = A.addNodeXY(100, 240); src.water = src.cap;
+	const dst = A.addNodeXY(100, 300); dst.water = dst.cap;
+	const e = A.addNodeXY(100, 360);
+	const sIn = A.addSegDisp(src, dst, 0, 60);
+	const sOut = A.addSegDisp(dst, e, 0, 60);
+	A.simResetTotals();
+	A.simStep();
+	assert.strictEqual(sIn.actRate, 0, "full dst receives nothing");
+	assert.ok(dst.water < dst.cap, "dst sent out same step");
+	assert.ok(sOut.actRate > 0);
+	assert.ok(e.water > 0);
+});
+
+test("competing_out_and_in_limits", () => {
+	fresh();
+	const src = A.addNodeXY(100, 100); src.water = 10;
+	const d1 = A.addNodeXY(100, 160), d2 = A.addNodeXY(160, 100);
+	const so1 = A.addSegDisp(src, d1, 0, 60);
+	const so2 = A.addSegDisp(src, d2, 60, 0);
+	A.simResetTotals();
+	A.simStep();
+	approx(src.water, 0, 1e-9, "out-limited source empties exactly");
+	assert.ok(so1.actRate > 0 && so2.actRate > 0);
+	fresh();
+	const dst = A.addNodeXY(400, 300); dst.water = dst.cap - 10;
+	const u = A.addNodeXY(400, 240); u.water = u.cap;
+	const l = A.addNodeXY(340, 300); l.water = l.cap;
+	const si1 = A.addSegDisp(u, dst, 0, 60);
+	const si2 = A.addSegDisp(l, dst, 60, 0);
+	A.simResetTotals();
+	A.simStep();
+	approx(dst.water, dst.cap, 1e-9, "in-limited dst fills exactly");
+	assert.ok(si1.actRate > 0 && si2.actRate > 0);
+	assert.ok(Math.abs(err()) < 1e-9, "conservation in limits err=" + err());
+});
+
+test("send_and_receive_same_step_and_uphill_pressure", () => {
+	fresh();
+	A.setGravity(180, 0);
+	const a = A.addNodeXY(100, 100); a.water = a.cap;
+	const b = A.addNodeXY(160, 100); b.water = b.cap * 0.5;
+	const c = A.addNodeXY(220, 100);
+	const sab = A.addSegDisp(a, b, 60, 0);
+	const sbc = A.addSegDisp(b, c, 60, 0);
+	A.simResetTotals();
+	A.simStep();
+	assert.ok(sab.actRate > 0 && sbc.actRate > 0, "b both receives and sends");
+	fresh();
+	const up = A.addNodeXY(100, 105); up.water = up.cap;
+	const hi = A.addNodeXY(100, 100);
+	const s = A.addSegDisp(up, hi, 0, -5);
+	A.simResetTotals();
+	A.simStep();
+	assert.ok(s.drop < 0 && s.actRate > 0 && hi.water > 0, "uphill flow under pressure");
+});
+
+test("stability_monotonic_equalization", () => {
+	fresh();
+	A.setGravity(180, 0);
+	const a = A.addNodeXY(100, 100); a.water = a.cap;
+	const b = A.addNodeXY(130, 100);
+	A.addSegDisp(a, b, 30, 0);
+	A.simResetTotals();
+	let prev = a.water;
+	for (let i = 0; i < 30; i++) {
+		A.simStep();
+		assert.ok(a.water >= b.water - 1e-9, "no overshoot step " + i);
+		assert.ok(a.water < prev, "donor decreases step " + i);
+		prev = a.water;
+	}
+	approx(2 * A.CFG.dt / (A.CFG.baseRes * 30 * a.area), 0.0163, 0.001, "stability ratio");
+});
+
+test("injection_capped_and_tracked", () => {
+	fresh();
+	const a = A.addNodeXY(100, 100);
+	a.water = a.cap - 50;
+	A.simResetTotals();
+	assert.strictEqual(A.injectTo(a, 200), 50);
+	assert.strictEqual(A.SIM.injected, 50);
+	assert.strictEqual(A.injectTo(a, 200), 0);
+	assert.ok(Math.abs(err()) < 1e-9);
+});
+
+test("gravity_control_vector", () => {
+	A.setGravityVec(0, 60);
+	approx(A.GRAV.thetaDeg, 180, 1e-9, "down theta");
+	approx(A.GRAV.s, 1, 1e-12, "full s");
+	A.setGravityVec(60, 0);
+	approx(A.GRAV.thetaDeg, 90, 1e-9, "right theta");
+	A.setGravityVec(3, 4);
+	assert.strictEqual(A.GRAV.s, 0, "dead zone");
+	A.setGravityVec(0, 35);
+	approx(A.GRAV.s, 0.5, 1e-12, "half inclination");
+});
+
+console.log("pass=" + passed + " fail=" + failed + " scripts=" + srcs.length);
+if (failed) process.exit(1);

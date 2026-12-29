@@ -1,0 +1,315 @@
+// owns: nodes/segments topology: add/split/merge/subdivide
+// edit for: graph ops
+const GR = { nodes: [], segs: [], nodeById: new Map(), segById: new Map(), nextNodeId: 1, nextSegId: 1 };
+const HITNODE = { node: null, x: 0, y: 0, dist: 0 };
+const HITSEG = { seg: null, x: 0, y: 0, dist: 0 };
+const DRAWRES = { node: null, x: 0, y: 0 };
+const _nnP = { x: 0, y: 0 };
+const _nsA = { x: 0, y: 0 };
+const _spA = { x: 0, y: 0 };
+const _ddA = { x: 0, y: 0 };
+const _ddM = { x: 0, y: 0 };
+let _bT = 0, _bKind = -1, _bNode = null, _bSeg = null, _bX = 0, _bY = 0;
+function areaOf(r) {
+	return Math.PI * r * r;
+}
+function deriveNode(node) {
+	node.area = areaOf(node.r);
+	node.cap = node.area * CFG.maxDepth;
+}
+function addNodeXY(x, y, r) {
+	const node = {
+		id: GR.nextNodeId++,
+		x: wrapCoord(x, CFG.W),
+		y: wrapCoord(y, CFG.H),
+		r: r === undefined ? CFG.nodeR : r,
+		area: 0, cap: 0, water: 0,
+		outTot: 0, inTot: 0, outScale: 1, inScale: 1, nextWater: 0
+	};
+	deriveNode(node);
+	GR.nodes.push(node);
+	GR.nodeById.set(node.id, node);
+	return node;
+}
+function segLenRes(seg) {
+	seg.len = Math.hypot(seg.dx, seg.dy);
+	seg.res = CFG.baseRes * seg.len;
+}
+function samePlace(s, na, nb, dx, dy) {
+	if (s.na === na && s.nb === nb) return Math.abs(s.dx - dx) < 1e-9 && Math.abs(s.dy - dy) < 1e-9;
+	if (s.na === nb && s.nb === na) return Math.abs(s.dx + dx) < 1e-9 && Math.abs(s.dy + dy) < 1e-9;
+	return false;
+}
+function dupOf(seg) {
+	for (let i = 0; i < GR.segs.length; i++) {
+		const s = GR.segs[i];
+		if (s !== seg && samePlace(s, seg.na, seg.nb, seg.dx, seg.dy)) return s;
+	}
+	return null;
+}
+function addSegDisp(na, nb, dx, dy) {
+	if (!na || !nb || na === nb) return null;
+	if (!(dx * dx + dy * dy > 1e-18)) return null;
+	for (let i = 0; i < GR.segs.length; i++) {
+		if (samePlace(GR.segs[i], na, nb, dx, dy)) return GR.segs[i];
+	}
+	const seg = {
+		id: GR.nextSegId++,
+		a: na.id, b: nb.id, na: na, nb: nb,
+		dx: dx, dy: dy, len: 0, res: 0,
+		drop: 0, pot: 0, propRate: 0, propVol: 0, accVol: 0, actRate: 0,
+		pPos: ((GR.nextSegId * 0.6180339) % 1)
+	};
+	segLenRes(seg);
+	GR.segs.push(seg);
+	GR.segById.set(seg.id, seg);
+	return seg;
+}
+function findSegBetween(a, b) {
+	for (let i = 0; i < GR.segs.length; i++) {
+		const s = GR.segs[i];
+		if ((s.na === a && s.nb === b) || (s.na === b && s.nb === a)) return s;
+	}
+	return null;
+}
+function removeSeg(seg) {
+	const i = GR.segs.indexOf(seg);
+	if (i >= 0) GR.segs.splice(i, 1);
+	GR.segById.delete(seg.id);
+}
+function clearGraph() {
+	GR.nodes.length = 0;
+	GR.segs.length = 0;
+	GR.nodeById.clear();
+	GR.segById.clear();
+	GR.nextNodeId = 1;
+	GR.nextSegId = 1;
+}
+function resizeNode(node, r) {
+	if (!node || !isFinite(r)) return node ? node.r : 0;
+	const minR = Math.sqrt(Math.max(0, node.water / CFG.maxDepth) / Math.PI);
+	if (r < minR) r = minR;
+	node.r = r;
+	deriveNode(node);
+	return node.r;
+}
+function nearestNodeAt(x, y, tol) {
+	let best = null;
+	let bd = tol * tol;
+	for (let i = 0; i < GR.nodes.length; i++) {
+		const n = GR.nodes[i];
+		nearXY(_nnP, n.x, n.y, x, y);
+		const ex = _nnP.x - x, ey = _nnP.y - y;
+		const d2 = ex * ex + ey * ey;
+		if (d2 <= bd) { bd = d2; best = n; }
+	}
+	return best;
+}
+function hitNodeAt(x, y, pad) {
+	HITNODE.node = null;
+	HITNODE.dist = Infinity;
+	let bestScore = Infinity;
+	for (let i = 0; i < GR.nodes.length; i++) {
+		const n = GR.nodes[i];
+		nearXY(_nnP, n.x, n.y, x, y);
+		const ex = _nnP.x - x, ey = _nnP.y - y;
+		const dist = Math.hypot(ex, ey);
+		const score = dist - n.r;
+		if (score <= pad && score < bestScore) {
+			bestScore = score;
+			HITNODE.node = n;
+			HITNODE.x = _nnP.x;
+			HITNODE.y = _nnP.y;
+			HITNODE.dist = dist;
+		}
+	}
+	return HITNODE.node;
+}
+function nearestSegAt(x, y) {
+	HITSEG.seg = null;
+	HITSEG.dist = Infinity;
+	HITSEG.x = x;
+	HITSEG.y = y;
+	for (let i = 0; i < GR.segs.length; i++) {
+		const s = GR.segs[i];
+		nearXY(_nsA, s.na.x, s.na.y, x, y);
+		const ax = _nsA.x, ay = _nsA.y;
+		const len2 = s.dx * s.dx + s.dy * s.dy;
+		const t = len2 > 0 ? clamp(((x - ax) * s.dx + (y - ay) * s.dy) / len2, 0, 1) : 0;
+		const px = ax + t * s.dx, py = ay + t * s.dy;
+		const dist = Math.hypot(x - px, y - py);
+		if (dist < HITSEG.dist) {
+			HITSEG.seg = s;
+			HITSEG.x = px;
+			HITSEG.y = py;
+			HITSEG.dist = dist;
+		}
+	}
+	return HITSEG.seg;
+}
+function subdivideSeg(seg) {
+	if (!seg || seg.len <= CFG.subdivFactor * CFG.L) return seg;
+	const na = seg.na, nb = seg.nb, dx = seg.dx, dy = seg.dy;
+	const pieces = Math.max(2, Math.round(seg.len / CFG.L));
+	const ax = na.x, ay = na.y;
+	removeSeg(seg);
+	let prev = na;
+	let last = null;
+	for (let i = 1; i <= pieces; i++) {
+		let node = nb;
+		if (i < pieces) {
+			const px = ax + dx * (i / pieces), py = ay + dy * (i / pieces);
+			node = nearestNodeAt(px, py, CFG.coincident) || addNodeXY(px, py, CFG.nodeR);
+		}
+		last = addSegDisp(prev, node, dx / pieces, dy / pieces);
+		prev = node;
+	}
+	return last;
+}
+function splitSegAt(seg, x, y) {
+	nearXY(_spA, seg.na.x, seg.na.y, x, y);
+	const ax = _spA.x, ay = _spA.y;
+	const bx = ax + seg.dx, by = ay + seg.dy;
+	const ct = CFG.coincident * CFG.coincident;
+	const dax = x - ax, day = y - ay;
+	if (dax * dax + day * day <= ct) return seg.na;
+	const dbx = x - bx, dby = y - by;
+	if (dbx * dbx + dby * dby <= ct) return seg.nb;
+	const na = seg.na, nb = seg.nb;
+	const d1x = x - ax, d1y = y - ay, d2x = bx - x, d2y = by - y;
+	const mid = addNodeXY(x, y, CFG.nodeR);
+	removeSeg(seg);
+	const s1 = addSegDisp(na, mid, d1x, d1y);
+	const s2 = addSegDisp(mid, nb, d2x, d2y);
+	if (s1) subdivideSeg(s1);
+	if (s2) subdivideSeg(s2);
+	return mid;
+}
+function mergeNodes(keep, drop) {
+	if (!keep || !drop || keep === drop) return keep;
+	const adjX = deltaWrap(keep.x - drop.x, CFG.W);
+	const adjY = deltaWrap(keep.y - drop.y, CFG.H);
+	keep.area += drop.area;
+	keep.water += drop.water;
+	keep.r = Math.sqrt(keep.area / Math.PI);
+	keep.cap = keep.area * CFG.maxDepth;
+	const inc = [];
+	for (let i = 0; i < GR.segs.length; i++) {
+		const s = GR.segs[i];
+		if (s.na === drop || s.nb === drop) inc.push(s);
+	}
+	for (let i = 0; i < inc.length; i++) {
+		const s = inc[i];
+		if (s.na === drop) {
+			s.na = keep; s.a = keep.id;
+			s.dx -= adjX; s.dy -= adjY;
+		} else {
+			s.nb = keep; s.b = keep.id;
+			s.dx += adjX; s.dy += adjY;
+		}
+		segLenRes(s);
+	}
+	for (let i = 0; i < inc.length; i++) {
+		const s = inc[i];
+		if (!GR.segById.has(s.id)) continue;
+		if (s.na === s.nb) { removeSeg(s); continue; }
+		if (dupOf(s)) removeSeg(s);
+	}
+	const idx = GR.nodes.indexOf(drop);
+	if (idx >= 0) GR.nodes.splice(idx, 1);
+	GR.nodeById.delete(drop.id);
+	if (typeof SEL !== "undefined" && SEL.node === drop) SEL.node = keep;
+	return keep;
+}
+function considerHit(t, x, y, kind, node, seg) {
+	if (t < 0 || t > 1) return;
+	if (t < _bT - 1e-9 || (Math.abs(t - _bT) <= 1e-9 && kind !== 0 && _bKind === 0)) {
+		_bT = t; _bKind = kind; _bNode = node; _bSeg = seg; _bX = x; _bY = y;
+	}
+}
+function considerPoint(px, py, node, seg, curX, curY, vx, vy, vlen2) {
+	const t = ((px - curX) * vx + (py - curY) * vy) / vlen2;
+	if (t <= 0 || t >= 1) return;
+	const qx = curX + t * vx, qy = curY + t * vy;
+	const ex = px - qx, ey = py - qy;
+	if (ex * ex + ey * ey <= CFG.coincident * CFG.coincident) considerHit(t, qx, qy, 1, node, seg);
+}
+function addDrawSeg(x1, y1, x2, y2, startNode) {
+	DRAWRES.node = null;
+	let curNode = startNode || nearestNodeAt(x1, y1, CFG.coincident) || addNodeXY(x1, y1, CFG.nodeR);
+	nearXY(_ddA, curNode.x, curNode.y, x1, y1);
+	let curX = _ddA.x, curY = _ddA.y;
+	const ct = CFG.coincident * CFG.coincident;
+	for (let iter = 0; iter < 10000; iter++) {
+		const vx = x2 - curX, vy = y2 - curY;
+		const vlen2 = vx * vx + vy * vy;
+		if (vlen2 < 1e-18) break;
+		_bT = Infinity; _bKind = -1; _bNode = null; _bSeg = null; _bX = 0; _bY = 0;
+		for (let i = 0; i < GR.segs.length; i++) {
+			const s = GR.segs[i];
+			nearXY(_ddA, s.na.x, s.na.y, curX, curY);
+			const ax = _ddA.x, ay = _ddA.y;
+			const bx = ax + s.dx, by = ay + s.dy;
+			considerPoint(ax, ay, s.na, s, curX, curY, vx, vy, vlen2);
+			considerPoint(bx, by, s.nb, s, curX, curY, vx, vy, vlen2);
+			segSegHit(curX, curY, x2, y2, ax, ay, bx, by);
+			if (HIT.hit && HIT.t > 0) {
+				const ex = HIT.x - curX, ey = HIT.y - curY;
+				if (ex * ex + ey * ey > ct) {
+					const dax = HIT.x - ax, day = HIT.y - ay;
+					const dbx = HIT.x - bx, dby = HIT.y - by;
+					if (dax * dax + day * day <= ct) considerHit(HIT.t, HIT.x, HIT.y, 1, s.na, s);
+					else if (dbx * dbx + dby * dby <= ct) considerHit(HIT.t, HIT.x, HIT.y, 1, s.nb, s);
+					else considerHit(HIT.t, HIT.x, HIT.y, 0, null, s);
+				}
+			}
+			const sl2 = s.dx * s.dx + s.dy * s.dy;
+			if (sl2 > 0) {
+				const u = ((x2 - ax) * s.dx + (y2 - ay) * s.dy) / sl2;
+				if (u > 0 && u < 1) {
+					const px = ax + u * s.dx, py = ay + u * s.dy;
+					const ex = x2 - px, ey = y2 - py;
+					if (ex * ex + ey * ey <= ct) {
+						const dax = px - ax, day = py - ay;
+						const dbx = px - bx, dby = py - by;
+						if (dax * dax + day * day <= ct) considerHit(1, px, py, 1, s.na, s);
+						else if (dbx * dbx + dby * dby <= ct) considerHit(1, px, py, 1, s.nb, s);
+						else considerHit(1, px, py, 0, null, s);
+					}
+				}
+			}
+		}
+		if (_bKind < 0) break;
+		let mid = _bKind === 1 ? _bNode : splitSegAt(_bSeg, _bX, _bY);
+		if (_bKind === 0) {
+			const nearNode = nearestNodeAt(_bX, _bY, CFG.mergeTol);
+			if (nearNode && nearNode !== mid && nearNode !== curNode) {
+				mergeNodes(nearNode, mid);
+				mid = nearNode;
+			}
+		}
+		nearXY(_ddM, mid.x, mid.y, curX, curY);
+		const pdx = _ddM.x - curX, pdy = _ddM.y - curY;
+		if (mid !== curNode && pdx * pdx + pdy * pdy > 1e-18) {
+			const piece = addSegDisp(curNode, mid, pdx, pdy);
+			if (piece) subdivideSeg(piece);
+		}
+		curX = _bX;
+		curY = _bY;
+		curNode = mid;
+	}
+	let endNode = nearestNodeAt(x2, y2, CFG.coincident);
+	if (!endNode) endNode = addNodeXY(x2, y2, CFG.nodeR);
+	nearXY(_ddM, endNode.x, endNode.y, x2, y2);
+	const ex = _ddM.x, ey = _ddM.y;
+	nearXY(_ddA, curNode.x, curNode.y, curX, curY);
+	if (endNode !== curNode) {
+		const piece = addSegDisp(curNode, endNode, ex - _ddA.x, ey - _ddA.y);
+		if (piece) subdivideSeg(piece);
+	}
+	DRAWRES.node = endNode;
+	DRAWRES.x = ex;
+	DRAWRES.y = ey;
+	return DRAWRES;
+}
+if (typeof module !== "undefined") module.exports = { GR, HITNODE, HITSEG, DRAWRES, areaOf, addNodeXY, addSegDisp, findSegBetween, removeSeg, clearGraph, resizeNode, nearestNodeAt, hitNodeAt, nearestSegAt, subdivideSeg, splitSegAt, mergeNodes, addDrawSeg };
