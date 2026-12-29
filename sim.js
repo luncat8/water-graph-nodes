@@ -1,6 +1,6 @@
 // owns: fixed-step hydraulic phases, injection, conservation counters
 // edit for: physics
-const SIM = { paused: false, speed: 1, acc: 0, steps: 0, initial: 0, injected: 0, removed: 0, maxTotal: 0, negViol: 0, capViol: 0 };
+const SIM = { paused: false, speed: 1, acc: 0, steps: 0, initial: 0, injected: 0, removed: 0, maxTotal: 0, negViol: 0, capViol: 0, rain: false, rainAcc: 0 };
 const TOT = { total: 0, err: 0 };
 function totalWater() {
 	let t = 0;
@@ -19,6 +19,7 @@ function simResetTotals() {
 	SIM.acc = 0;
 	SIM.negViol = 0;
 	SIM.capViol = 0;
+	SIM.rainAcc = 0;
 	SIM.initial = totalWater();
 	SIM.maxTotal = SIM.initial;
 }
@@ -34,6 +35,13 @@ function injectTo(node, amt) {
 function injectRandom(amt) {
 	if (!GR.nodes.length) return 0;
 	return injectTo(GR.nodes[(Math.random() * GR.nodes.length) | 0], amt);
+}
+function drainNode(node) {
+	if (!node || !(node.water > 0)) return 0;
+	const amt = node.water;
+	node.water = 0;
+	SIM.removed += amt;
+	return amt;
 }
 function simStep() {
 	const dt = CFG.dt;
@@ -108,6 +116,13 @@ function simStep() {
 }
 function simAdvance(realDt) {
 	if (SIM.paused || !(realDt > 0)) return 0;
+	if (SIM.rain) {
+		SIM.rainAcc += realDt;
+		while (SIM.rainAcc >= CFG.rainEvery) {
+			SIM.rainAcc -= CFG.rainEvery;
+			injectRandom(CFG.rainAmt);
+		}
+	}
 	SIM.acc += realDt * SIM.speed;
 	const cap = CFG.maxSteps * CFG.dt;
 	if (SIM.acc > cap) SIM.acc = cap;
@@ -120,4 +135,4 @@ function simAdvance(realDt) {
 	}
 	return ran;
 }
-if (typeof module !== "undefined") module.exports = { SIM, TOT, totalWater, fillTotals, simResetTotals, injectTo, injectRandom, simStep, simAdvance };
+if (typeof module !== "undefined") module.exports = { SIM, TOT, totalWater, fillTotals, simResetTotals, injectTo, injectRandom, drainNode, simStep, simAdvance };

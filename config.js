@@ -13,6 +13,9 @@ const CFG = {
 	coincident: 2,
 	mergeTol: 6,
 	subdivFactor: 1.5,
+	relaxCross: true,
+	rainAmt: 15,
+	rainEvery: 0.25,
 	controlDead: 10,
 	controlMax: 60,
 	injectAmt: 200

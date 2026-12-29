@@ -112,6 +112,27 @@ function draw() {
 					ctx.stroke();
 					ctx.lineWidth = 2;
 				}
+				if (typeof HOV !== "undefined" && HOV.seg === s) {
+					ctx.strokeStyle = "#ffffff";
+					ctx.lineWidth = 4;
+					ctx.stroke();
+					ctx.lineWidth = 2;
+				}
+				if (Math.abs(s.actRate) > 1e-7) {
+					let ang = Math.atan2(sy2 - sy1, sx2 - sx1);
+					if (s.actRate < 0) ang += Math.PI;
+					ctx.save();
+					ctx.translate((sx1 + sx2) * 0.5, (sy1 + sy2) * 0.5);
+					ctx.rotate(ang);
+					ctx.fillStyle = "#ffb35c";
+					ctx.beginPath();
+					ctx.moveTo(6, 0);
+					ctx.lineTo(-4, -3.5);
+					ctx.lineTo(-4, 3.5);
+					ctx.closePath();
+					ctx.fill();
+					ctx.restore();
+				}
 				const rate = Math.abs(s.actRate);
 				if (rate > 1e-7) {
 					const count = 1 + Math.min(3, Math.floor(rate / 800));

@@ -116,6 +116,21 @@ function updateHover(x, y) {
 	HOV.ny = HITSEG.y;
 	return null;
 }
+function deleteSelection() {
+	if (SEL.node && GR.nodeById.has(SEL.node.id)) {
+		removeNode(SEL.node);
+		SEL.node = null;
+		return true;
+	}
+	if (SEL.seg && GR.segById.has(SEL.seg.id)) {
+		removeSeg(SEL.seg);
+		SEL.seg = null;
+		return true;
+	}
+	SEL.node = null;
+	SEL.seg = null;
+	return false;
+}
 function initInput() {
 	if (typeof document === "undefined") return;
 	const cvs = $("c");
@@ -168,12 +183,18 @@ function initInput() {
 		while (EDIT.wheelAcc >= 40) { resizeNode(node, node.r - 1); EDIT.wheelAcc -= 40; }
 	}, { passive: false });
 	window.addEventListener("keydown", (e) => {
-		if (e.code !== "Space") return;
 		const tag = e.target && e.target.tagName;
 		if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA" || tag === "BUTTON" || (e.target && e.target.isContentEditable)) return;
-		e.preventDefault();
-		SIM.paused = !SIM.paused;
-		if (typeof uiSyncPause === "function") uiSyncPause();
+		if (e.code === "Space") {
+			e.preventDefault();
+			SIM.paused = !SIM.paused;
+			if (typeof uiSyncPause === "function") uiSyncPause();
+		} else if (e.key === "Delete" || e.key === "Backspace") {
+			if (deleteSelection()) e.preventDefault();
+		} else if (e.key === "Escape") {
+			SEL.node = null;
+			SEL.seg = null;
+		}
 	});
 }
-if (typeof module !== "undefined") module.exports = { EDIT, SEL, HOV, strokeBegin, strokeMove, strokeEnd, updateHover, initInput };
+if (typeof module !== "undefined") module.exports = { EDIT, SEL, HOV, strokeBegin, strokeMove, strokeEnd, updateHover, deleteSelection, initInput };

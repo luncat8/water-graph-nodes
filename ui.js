@@ -3,7 +3,8 @@
 let elPause = null, elReset = null, elSpeed = null, elScene = null;
 let elInjAmt = null, elInjMin = null, elInjMax = null, elChkRange = null, elInject = null, elInjMsg = null;
 let elGrav = null, elGravCtx = null, elGravVal = null;
-let elChkRotate = null, elChkAdaptive = null, elChkDiag = null, elDiag = null, elTip = null;
+let elChkRotate = null, elChkAdaptive = null, elChkDiag = null, elDiag = null, elTip = null, elChkRain = null;
+let elFill = null, elEmpty = null, elSave = null, elLoad = null;
 function fmt(v, d) {
 	return v.toFixed(d === undefined ? 1 : d);
 }
@@ -118,6 +119,11 @@ function initUi() {
 	elChkDiag = $("chkDiag");
 	elDiag = $("diag");
 	elTip = $("tip");
+	elFill = $("btnFill");
+	elEmpty = $("btnEmpty");
+	elSave = $("btnSave");
+	elLoad = $("btnLoad");
+	elChkRain = $("chkRain");
 	elPause.onclick = () => { SIM.paused = !SIM.paused; uiSyncPause(); };
 	elReset.onclick = () => loadScene(elScene.value);
 	elSpeed.onchange = () => { SIM.speed = parseFloat(elSpeed.value) || 1; };
@@ -135,6 +141,30 @@ function initUi() {
 		elInjMsg.textContent = "+" + fmt(actual, 0) + " px³ of " + fmt(amt, 0);
 		refreshDiag();
 	};
+	elFill.onclick = () => {
+		const n = SEL.node;
+		if (!n || !GR.nodeById.has(n.id)) { elInjMsg.textContent = "select a node first"; return; }
+		const amt = injectTo(n, n.cap);
+		elInjMsg.textContent = "+" + fmt(amt, 0) + " px³";
+		refreshDiag();
+	};
+	elEmpty.onclick = () => {
+		const n = SEL.node;
+		if (!n || !GR.nodeById.has(n.id)) { elInjMsg.textContent = "select a node first"; return; }
+		const amt = drainNode(n);
+		elInjMsg.textContent = "-" + fmt(amt, 0) + " px³";
+		refreshDiag();
+	};
+	elSave.onclick = () => {
+		if (!saveGraph()) { elInjMsg.textContent = "save unavailable"; return; }
+		elInjMsg.textContent = "saved " + GR.nodes.length + " nodes · " + GR.segs.length + " segs";
+	};
+	elLoad.onclick = () => {
+		if (!loadGraph()) { elInjMsg.textContent = "no save found"; return; }
+		elInjMsg.textContent = "loaded " + GR.nodes.length + " nodes · " + GR.segs.length + " segs";
+		refreshDiag();
+	};
+	elChkRain.onchange = () => { SIM.rain = elChkRain.checked; SIM.rainAcc = 0; };
 	elChkRotate.onchange = () => setRotate(elChkRotate.checked);
 	elChkAdaptive.onchange = () => { EDIT.adaptive = elChkAdaptive.checked; };
 	elChkDiag.onchange = () => {
@@ -157,6 +187,8 @@ function initUi() {
 	});
 	elGrav.addEventListener("pointermove", (e) => { if (gravDrag) gravFromEvent(e); });
 	elGrav.addEventListener("pointerup", () => { gravDrag = false; });
+	// blur keeps Space on the canvas after a toolbar click
+	$("toolbar").addEventListener("click", (e) => { if (e.target.tagName === "BUTTON") e.target.blur(); });
 	uiSyncPause();
 	drawGravity();
 }

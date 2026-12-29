@@ -12,7 +12,7 @@ sandbox.globalThis = sandbox;
 vm.createContext(sandbox);
 for (const src of srcs) vm.runInContext(fs.readFileSync(path.join(root, src), "utf8"), sandbox, { filename: src });
 const ev = (c) => vm.runInContext(c, sandbox);
-const A = ev("({CFG,GR,GRAV,SIM,EDIT,SEL,HOV,VIEW,HIT,segSegHit,addNodeXY,addSegDisp,findSegBetween,clearGraph,mergeNodes,resizeNode,nearestNodeAt,addDrawSeg,setGravity,setGravityVec,dropOf,loadScene,simStep,simResetTotals,totalWater,fillTotals,injectTo,injectRandom,setRotate,worldToScreen,screenToWorld,strokeBegin,strokeMove,strokeEnd,updateHover,nodeTipText,segTipText,uiSyncGravity})");
+const A = ev("({CFG,GR,GRAV,SIM,EDIT,SEL,HOV,VIEW,HIT,segSegHit,addNodeXY,addSegDisp,findSegBetween,clearGraph,mergeNodes,removeNode,degreeOf,relaxChainsAt,resizeNode,nearestNodeAt,addDrawSeg,setGravity,setGravityVec,dropOf,loadScene,serializeGraph,restoreGraph,saveGraph,simStep,simAdvance,simResetTotals,totalWater,fillTotals,injectTo,injectRandom,drainNode,setRotate,worldToScreen,screenToWorld,strokeBegin,strokeMove,strokeEnd,updateHover,deleteSelection,nodeTipText,segTipText,uiSyncGravity})");
 let passed = 0, failed = 0;
 function test(name, fn) {
 	try { fn(); passed++; console.log("ok " + name); }
@@ -495,6 +495,158 @@ test("headless_ui_guards_do_not_throw", () => {
 	A.loadScene("A");
 	A.uiSyncGravity();
 	assert.strictEqual(A.GR.nodes.length, 20);
+});
+
+test("relax_at_intersection_evens_chains", () => {
+	fresh();
+	A.addDrawSeg(100, 300, 300, 300, A.addNodeXY(100, 300));
+	const nbL = A.GR.nodes.find((n) => n.y === 300 && n.x > 170 && n.x < 200);
+	assert.ok(nbL);
+	approx(nbL.x, 185.714, 0.01, "pre-relax neighbor x");
+	A.addDrawSeg(200, 200, 200, 400, A.addNodeXY(200, 200));
+	const j = nodeAt(200, 300);
+	assert.ok(j, "intersection node");
+	assert.strictEqual(A.degreeOf(j), 4);
+	const near = (x, y) => A.GR.nodes.find((n) => Math.abs(n.x - x) < 1e-6 && Math.abs(n.y - y) < 1e-6);
+	assert.ok(near(175, 300), "left neighbor relaxed to 175");
+	assert.ok(near(225, 300), "right neighbor relaxed to 225");
+	for (const s of A.GR.segs) {
+		if (s.na.y === 300 && s.nb.y === 300) approx(s.len, 25, 1e-6, "horizontal piece length");
+	}
+	const snap = [];
+	for (const n of A.GR.nodes) snap.push(n.x, n.y);
+	A.relaxChainsAt(j);
+	A.GR.nodes.forEach((n, i) => {
+		approx(n.x, snap[2 * i], 1e-9, "idempotent x node " + i);
+		approx(n.y, snap[2 * i + 1], 1e-9, "idempotent y node " + i);
+	});
+	invariants();
+});
+
+test("relax_toggle_off_keeps_positions", () => {
+	fresh();
+	A.CFG.relaxCross = false;
+	A.addDrawSeg(100, 300, 300, 300, A.addNodeXY(100, 300));
+	A.addDrawSeg(200, 200, 200, 400, A.addNodeXY(200, 200));
+	A.CFG.relaxCross = true;
+	const j = nodeAt(200, 300);
+	assert.ok(j);
+	let minLen = Infinity;
+	for (const s of A.GR.segs) {
+		if (s.na === j || s.nb === j) minLen = Math.min(minLen, s.len);
+	}
+	approx(minLen, 100 / 7, 0.01, "short piece next to intersection kept");
+});
+
+test("relax_keeps_nodes_on_path", () => {
+	fresh();
+	A.addDrawSeg(100, 400, 300, 400, A.addNodeXY(100, 400));
+	const corner = nodeAt(300, 400);
+	assert.ok(corner, "corner node");
+	A.addDrawSeg(300, 400, 300, 200, corner);
+	A.addDrawSeg(200, 300, 200, 500, A.addNodeXY(200, 300));
+	const j = nodeAt(200, 400);
+	assert.ok(j, "intersection node");
+	assert.strictEqual(A.degreeOf(j), 4);
+	approx(corner.x, 300, 1e-6, "corner stays on vertical arm");
+	approx(corner.y, 390.909, 0.01, "corner slides along path");
+	invariants();
+});
+
+test("relax_wrap_chain_across_seam", () => {
+	fresh();
+	const a = A.addNodeXY(400, 500), m1 = A.addNodeXY(400, 560), m2 = A.addNodeXY(400, 20), b = A.addNodeXY(400, 80);
+	A.addSegDisp(a, m1, 0, 60);
+	A.addSegDisp(m1, m2, 0, 60);
+	A.addSegDisp(m2, b, 0, 60);
+	A.addDrawSeg(350, 585, 450, 585, A.addNodeXY(350, 585));
+	approx(m1.x, 400, 1e-9, "m1 x");
+	approx(m1.y, 542.5, 1e-6, "m1 relaxed");
+	approx(m2.x, 400, 1e-9, "m2 x");
+	approx(m2.y, 32.5, 1e-6, "m2 relaxed across seam");
+	invariants();
+});
+
+test("delete_selection_and_drain_accounted", () => {
+	fresh();
+	const a = A.addNodeXY(100, 100), b = A.addNodeXY(130, 100), c = A.addNodeXY(160, 100);
+	A.addSegDisp(a, b, 30, 0);
+	A.addSegDisp(b, c, 30, 0);
+	b.water = 123;
+	a.water = 77;
+	A.simResetTotals();
+	A.HOV.node = b;
+	A.SEL.node = b;
+	assert.strictEqual(A.deleteSelection(), true);
+	assert.strictEqual(A.GR.nodes.length, 2);
+	assert.strictEqual(A.GR.segs.length, 0);
+	assert.strictEqual(A.SEL.node, null);
+	assert.strictEqual(A.HOV.node, null);
+	assert.ok(Math.abs(err()) < 1e-9, "err after node delete=" + err());
+	const s = A.addSegDisp(a, c, 60, 0);
+	A.SEL.seg = s;
+	assert.strictEqual(A.deleteSelection(), true);
+	assert.strictEqual(A.GR.segs.length, 0);
+	assert.strictEqual(A.deleteSelection(), false);
+	approx(A.drainNode(a), 77, 1e-9, "drained amount");
+	approx(a.water, 0, 1e-12, "drained empty");
+	assert.ok(Math.abs(err()) < 1e-9, "err after drain=" + err());
+	invariants();
+});
+
+test("save_load_roundtrip_preserves_displacements", () => {
+	fresh();
+	const a = A.addNodeXY(100, 100, 10), b = A.addNodeXY(120, 100, 5);
+	a.water = 100;
+	b.water = 40;
+	A.addSegDisp(a, b, 20, 0);
+	A.addSegDisp(a, b, -780, 0);
+	A.setGravity(90, 0.5);
+	const data = A.serializeGraph();
+	A.clearGraph();
+	A.setGravity(180, 1);
+	assert.strictEqual(A.restoreGraph(data), true);
+	assert.strictEqual(A.GRAV.thetaDeg, 90);
+	approx(A.GRAV.s, 0.5, 1e-12, "restored inclination");
+	assert.strictEqual(A.GR.nodes.length, 2);
+	assert.strictEqual(A.GR.segs.length, 2);
+	approx(A.GR.nodes[0].r, 10, 1e-12, "restored radius");
+	approx(A.GR.nodes[0].water, 100, 1e-12, "restored water");
+	const disps = A.GR.segs.map((s) => s.dx).sort((p, q) => p - q);
+	approx(disps[0], -780, 1e-9, "period displacement kept");
+	approx(disps[1], 20, 1e-9, "near displacement kept");
+	assert.strictEqual(A.restoreGraph(null), false);
+	assert.strictEqual(A.GR.nodes.length, 2, "failed restore keeps graph");
+	assert.strictEqual(A.saveGraph(), false, "headless has no localStorage");
+	invariants();
+});
+
+test("testC_demo_scene_junctions_and_conservation", () => {
+	A.loadScene("C");
+	assert.ok(A.GR.nodes.length > 40, "demo nodes=" + A.GR.nodes.length);
+	assert.ok(nodeAt(70, 70), "mesh corner");
+	let maxDeg = 0;
+	for (const n of A.GR.nodes) maxDeg = Math.max(maxDeg, A.degreeOf(n));
+	assert.ok(maxDeg >= 4, "crossing junction degree=" + maxDeg);
+	invariants();
+	for (let i = 0; i < 300; i++) A.simStep();
+	assert.ok(Math.abs(err()) < 1e-6, "err=" + err());
+	assert.strictEqual(A.SIM.negViol, 0);
+	assert.strictEqual(A.SIM.capViol, 0);
+	for (const n of A.GR.nodes) assert.ok(n.water >= 0 && n.water <= n.cap + 1e-9, "water bounds");
+});
+
+test("rain_injects_and_conserves", () => {
+	fresh();
+	const a = A.addNodeXY(100, 100), b = A.addNodeXY(160, 100);
+	A.addSegDisp(a, b, 60, 0);
+	a.water = a.cap * 0.5;
+	A.simResetTotals();
+	A.SIM.rain = true;
+	A.simAdvance(2);
+	A.SIM.rain = false;
+	assert.ok(A.SIM.injected > 0, "rain injected=" + A.SIM.injected);
+	assert.ok(Math.abs(err()) < 1e-6, "err=" + err());
 });
 
 console.log("pass=" + passed + " fail=" + failed + " scripts=" + srcs.length);

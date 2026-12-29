@@ -53,10 +53,10 @@ getObj().data().action()
 - keep this map updated when ownership changes:
 	config.js — owns parameters. edit for defaults.
 	torus.js — owns wrap/near-copy/intersection geometry. edit for toroidal math.
-	graph.js — owns nodes/segments topology: add/split/merge/subdivide. edit for graph ops.
+	graph.js — owns nodes/segments topology: add/split/merge/subdivide/relax/remove. edit for graph ops.
 	gravity.js — owns gravity vector and virtual elevation drop. edit for direction/inclination.
 	sim.js — owns fixed-step hydraulic phases, injection, conservation counters. edit for physics.
-	scenes.js — owns empty/Test A/Test B construction. edit for scenes.
+	scenes.js — owns empty/Test A/Test B/Test C construction, save/load. edit for scenes.
 	render.js — owns canvas drawing and screen<->world transform. edit for tiles/particles/fill.
 	ui.js — owns DOM controls, gravity widget, tooltips, diagnostics. edit for panel text/bindings.
 	input.js — owns pointer drawing/selection/wheel. edit for mouse maps/spacing.

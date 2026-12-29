@@ -9,6 +9,8 @@ const _nsA = { x: 0, y: 0 };
 const _spA = { x: 0, y: 0 };
 const _ddA = { x: 0, y: 0 };
 const _ddM = { x: 0, y: 0 };
+const _rchNodes = [], _rchSegs = [], _rchInc = [], _rchDone = [];
+const _rchX = [], _rchY = [], _rchNX = [], _rchNY = [];
 let _bT = 0, _bKind = -1, _bNode = null, _bSeg = null, _bX = 0, _bY = 0;
 function areaOf(r) {
 	return Math.PI * r * r;
@@ -76,6 +78,8 @@ function removeSeg(seg) {
 	const i = GR.segs.indexOf(seg);
 	if (i >= 0) GR.segs.splice(i, 1);
 	GR.segById.delete(seg.id);
+	if (typeof SEL !== "undefined" && SEL.seg === seg) SEL.seg = null;
+	if (typeof HOV !== "undefined" && HOV.seg === seg) HOV.seg = null;
 }
 function clearGraph() {
 	GR.nodes.length = 0;
@@ -166,6 +170,110 @@ function subdivideSeg(seg) {
 	}
 	return last;
 }
+function degreeOf(node) {
+	let d = 0;
+	for (let i = 0; i < GR.segs.length; i++) {
+		const s = GR.segs[i];
+		if (s.na === node || s.nb === node) d++;
+	}
+	return d;
+}
+function otherSegAt(seg, node) {
+	for (let i = 0; i < GR.segs.length; i++) {
+		const s = GR.segs[i];
+		if (s !== seg && (s.na === node || s.nb === node)) return s;
+	}
+	return null;
+}
+// interior nodes take equal arc-length steps along the original polyline: the path itself stays put, junctions stay anchored
+function relaxChain(seg0, junc) {
+	_rchNodes.length = 0;
+	_rchSegs.length = 0;
+	_rchX.length = 0;
+	_rchY.length = 0;
+	_rchNodes.push(junc);
+	_rchX.push(junc.x);
+	_rchY.push(junc.y);
+	let cur = junc, seg = seg0, done = false;
+	for (let guard = 0; guard <= GR.nodes.length + 1 && !done; guard++) {
+		if (!seg) return 0;
+		const nxt = seg.na === cur ? seg.nb : seg.na;
+		const fwd = seg.na === cur;
+		_rchSegs.push(seg);
+		_rchNodes.push(nxt);
+		_rchX.push(_rchX[_rchX.length - 1] + (fwd ? seg.dx : -seg.dx));
+		_rchY.push(_rchY[_rchY.length - 1] + (fwd ? seg.dy : -seg.dy));
+		if (nxt === junc || degreeOf(nxt) !== 2) { done = true; break; }
+		for (let i = 1; i < _rchNodes.length - 1; i++) {
+			if (_rchNodes[i] === nxt) return 0;
+		}
+		const ns = otherSegAt(seg, nxt);
+		if (!ns) return 0;
+		cur = nxt;
+		seg = ns;
+	}
+	if (!done) return 0;
+	const pieces = _rchSegs.length;
+	if (pieces < 2) return 0;
+	let total = 0;
+	for (let i = 0; i < pieces; i++) total += Math.hypot(_rchX[i + 1] - _rchX[i], _rchY[i + 1] - _rchY[i]);
+	if (!(total > 0)) return 0;
+	const stepLen = total / pieces;
+	_rchNX.length = 0;
+	_rchNY.length = 0;
+	_rchNX.push(_rchX[0]);
+	_rchNY.push(_rchY[0]);
+	let idx = 0, cum = 0;
+	for (let k = 1; k < pieces; k++) {
+		const target = stepLen * k;
+		while (idx < pieces - 1) {
+			const sl = Math.hypot(_rchX[idx + 1] - _rchX[idx], _rchY[idx + 1] - _rchY[idx]);
+			if (cum + sl >= target || sl <= 0) break;
+			cum += sl;
+			idx++;
+		}
+		const sl = Math.hypot(_rchX[idx + 1] - _rchX[idx], _rchY[idx + 1] - _rchY[idx]);
+		const t = sl > 0 ? (target - cum) / sl : 0;
+		_rchNX.push(_rchX[idx] + (_rchX[idx + 1] - _rchX[idx]) * t);
+		_rchNY.push(_rchY[idx] + (_rchY[idx + 1] - _rchY[idx]) * t);
+	}
+	_rchNX.push(_rchX[_rchX.length - 1]);
+	_rchNY.push(_rchY[_rchY.length - 1]);
+	for (let i = 1; i < _rchNodes.length - 1; i++) {
+		const node = _rchNodes[i];
+		node.x = wrapCoord(_rchNX[i], CFG.W);
+		node.y = wrapCoord(_rchNY[i], CFG.H);
+	}
+	for (let i = 0; i < pieces; i++) {
+		const seg = _rchSegs[i];
+		const ndx = _rchNX[i + 1] - _rchNX[i], ndy = _rchNY[i + 1] - _rchNY[i];
+		if (seg.na === _rchNodes[i]) { seg.dx = ndx; seg.dy = ndy; }
+		else { seg.dx = -ndx; seg.dy = -ndy; }
+		segLenRes(seg);
+	}
+	return 1;
+}
+function relaxChainsAt(junc) {
+	if (!junc || !CFG.relaxCross) return 0;
+	_rchInc.length = 0;
+	_rchDone.length = 0;
+	for (let i = 0; i < GR.segs.length; i++) {
+		const s = GR.segs[i];
+		if (s.na === junc || s.nb === junc) _rchInc.push(s);
+	}
+	let done = 0;
+	for (let i = 0; i < _rchInc.length; i++) {
+		const seg0 = _rchInc[i];
+		let seen = false;
+		for (let j = 0; j < _rchDone.length; j++) {
+			if (_rchDone[j] === seg0) { seen = true; break; }
+		}
+		if (seen) continue;
+		done += relaxChain(seg0, junc);
+		for (let j = 0; j < _rchSegs.length; j++) _rchDone.push(_rchSegs[j]);
+	}
+	return done;
+}
 function splitSegAt(seg, x, y) {
 	nearXY(_spA, seg.na.x, seg.na.y, x, y);
 	const ax = _spA.x, ay = _spA.y;
@@ -183,6 +291,7 @@ function splitSegAt(seg, x, y) {
 	const s2 = addSegDisp(mid, nb, d2x, d2y);
 	if (s1) subdivideSeg(s1);
 	if (s2) subdivideSeg(s2);
+	relaxChainsAt(mid);
 	return mid;
 }
 function mergeNodes(keep, drop) {
@@ -220,6 +329,23 @@ function mergeNodes(keep, drop) {
 	GR.nodeById.delete(drop.id);
 	if (typeof SEL !== "undefined" && SEL.node === drop) SEL.node = keep;
 	return keep;
+}
+function removeNode(node) {
+	if (!node || !GR.nodeById.has(node.id)) return false;
+	if (typeof drainNode === "function") drainNode(node);
+	const inc = [];
+	for (let i = 0; i < GR.segs.length; i++) {
+		const s = GR.segs[i];
+		if (s.na === node || s.nb === node) inc.push(s);
+	}
+	for (let i = 0; i < inc.length; i++) removeSeg(inc[i]);
+	const idx = GR.nodes.indexOf(node);
+	if (idx >= 0) GR.nodes.splice(idx, 1);
+	GR.nodeById.delete(node.id);
+	if (typeof SEL !== "undefined" && SEL.node === node) SEL.node = null;
+	if (typeof HOV !== "undefined" && HOV.node === node) HOV.node = null;
+	if (typeof EDIT !== "undefined" && EDIT.lastNode === node) { EDIT.lastNode = null; EDIT.drawing = false; }
+	return true;
 }
 function considerHit(t, x, y, kind, node, seg) {
 	if (t < 0 || t > 1) return;
@@ -312,4 +438,4 @@ function addDrawSeg(x1, y1, x2, y2, startNode) {
 	DRAWRES.y = ey;
 	return DRAWRES;
 }
-if (typeof module !== "undefined") module.exports = { GR, HITNODE, HITSEG, DRAWRES, areaOf, addNodeXY, addSegDisp, findSegBetween, removeSeg, clearGraph, resizeNode, nearestNodeAt, hitNodeAt, nearestSegAt, subdivideSeg, splitSegAt, mergeNodes, addDrawSeg };
+if (typeof module !== "undefined") module.exports = { GR, HITNODE, HITSEG, DRAWRES, areaOf, addNodeXY, addSegDisp, findSegBetween, removeSeg, removeNode, clearGraph, resizeNode, nearestNodeAt, hitNodeAt, nearestSegAt, subdivideSeg, splitSegAt, mergeNodes, addDrawSeg, degreeOf, relaxChain, relaxChainsAt };

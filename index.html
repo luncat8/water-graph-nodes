@@ -40,6 +40,7 @@
 			<option value="empty">Empty</option>
 			<option value="A" selected>Test A</option>
 			<option value="B">Test B</option>
+			<option value="C">Test C (demo)</option>
 		</select>
 	</label>
 	<button id="btnInject" type="button">Inject random</button>
@@ -49,8 +50,13 @@
 		<input id="injMax" type="number" value="300" min="0" step="10" title="Random amount maximum">
 	</label>
 	<span id="injMsg"></span>
+	<button id="btnSave" type="button">Save</button>
+	<button id="btnLoad" type="button">Load</button>
+	<button id="btnFill" type="button" title="Fill selected node to capacity">Fill sel</button>
+	<button id="btnEmpty" type="button" title="Empty selected node">Empty sel</button>
 	<label><input id="chkRotate" type="checkbox"> Rotate</label>
 	<label><input id="chkAdaptive" type="checkbox"> Adaptive</label>
+	<label><input id="chkRain" type="checkbox"> Rain</label>
 	<label><input id="chkDiag" type="checkbox"> Diagnostics</label>
 </div>
 <div id="gravWrap" class="panel">
