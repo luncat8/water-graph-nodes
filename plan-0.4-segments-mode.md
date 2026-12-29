@@ -76,9 +76,14 @@ hHi = D + max(0, -drop)                          // full: surface at the highest
 ```
 
 `segSolveH(seg)` computes `drop = dropOf(seg)`, inverts `m` on `[hLo, hHi]`
-by bisection (24 iterations, scalar scratch, no allocation) and stores `h`,
-`headA`, `headB`. `m` and its inverse are exact; no clamping approximation
-enters the physics. `segWaterAt(seg)` is the forward evaluation used by tests.
+by bisection (40 iterations, scalar scratch, no allocation) and stores `h`,
+`headA`, `headB`. The bracket is at most `D + |drop| ≤ 100 px`, so 40 halvings
+leave `h` within ~1e-10 px and the volume error within ~1e-8 for a 30 px × 8 px
+channel; 24 halvings would leave ~1e-3 and fail the 1e-6 round-trip check.
+`m` is evaluated exactly: the integrand is clamped-linear, so the integral is
+split at its two breakpoints and each piece is a trapezoid. No clamping
+approximation enters the physics. `segWaterAt(seg, h)` is the forward
+evaluation (`w · len · m(h)`) used by tests.
 
 The absolute surface elevation is `elevAt(na.x, na.y) + h`, used only for
 rendering. Heads used by the solver are the end *depths* `headA`/`headB`: the
