@@ -75,7 +75,7 @@ getObj().data().action()
 - plan*.md is NOT the implementation log. final plan = standalone design artifact, written as if implemented today: no references to chat, to what was tried, or to what was done. usable for a fork or reimplementation.
 - plan numbers (0.1, gui.1) identify subjects, not version or execution order. ok to continue old numbers by subject and implement in any useful order.
 - drafts (0.1.x-draft.md) — human thoughts about goals and design. user prompts may be stored as drafts to keep a reference of the global task.
-- active plans live at repo root (`plan-0.1-*.md`); on completion move to `archive/` beside their worklog.
+- active plans live at repo root (`plan-*.md`); on completion move to `archive/` beside their worklog.
 
 ## worklogs
 

@@ -35,7 +35,10 @@ x = ((x % WORLD_WIDTH) + WORLD_WIDTH) % WORLD_WIDTH; // same for y
 ### Tiled viewport
 
 - The viewport/canvas is larger than one world tile (default 1280 × 800) and renders as many neighboring world copies (tiles) as needed to cover the visible area, so the user can see and draw past a world border with the continuation visible in the next tile.
+- Tile (0,0) is drawn centered on the canvas; neighboring tiles extend in all four directions. There is no pan/zoom (stated limitation, keep it simple): resizing the window reveals more or fewer tiles.
 - Every physical node and segment is simulated exactly once. Rendered copies in other tiles are visual representations of the same physical object — never duplicate simulation, duplicate interaction state, or duplicate wrapped segments.
+
+## 3. Coordinates and displacement
 
 ### Three coordinate systems — keep strictly separate
 
@@ -74,7 +77,7 @@ Wrapping is physical, not merely visual. Virtual elevation differences are compu
 ### Spacing modes (optional setting)
 
 - **Fixed (default):** strict ~L spacing along the drawn path.
-- **Adaptive (optional toggle):** spacing flexes around L (e.g. 0.6×L … 1.4×L) and snaps new nodes onto nearby existing nodes and intersections, keeping a smooth, reasonably uniform mesh and avoiding both too-close and too-far points.
+- **Adaptive (optional toggle):** the next placement distance along the path flexes within 0.6×L … 1.4×L: if an existing node lies within that window ahead on the path (perpendicular distance ≤ 0.3×L), place there and snap onto it; otherwise place at L. Intersections snap as in both modes. This keeps a smooth, reasonably uniform mesh and avoids both too-close and too-far points.
 - In both modes, two nearby parallel paths never merge; paths connect only through real intersections or endpoint coincidence (below).
 
 ### Intersections
@@ -121,7 +124,7 @@ Topology invariants at all times: no duplicate nodes, no duplicate segments, no 
 ### Selection and resizing
 
 - Click a node to select it (hit-testing works on any tile copy); click empty space to deselect.
-- **Shift + wheel** over the selected node changes its size; capacity is proportional to area.
+- **Shift + wheel** over a node (or over the selected node) changes its size; capacity is proportional to area.
 - A node cannot be shrunk below the size required to contain its current water. Resizing never discards or transfers water; growing is always allowed.
 
 ### Tooltips
@@ -135,7 +138,7 @@ On hover:
 
 - Button: inject water into a random node.
 - Configurable amount: fixed, or random within a range.
-- Never exceed free capacity: inject `min(requested, freeCapacity)`, report the actual amount added, and never silently discard the excess. Track the externally injected total for conservation diagnostics.
+- Pick one uniformly random node (it may be full — then the actual amount is 0). Never exceed free capacity: inject `min(requested, freeCapacity)`, report the actual amount added, and never silently discard the excess. Track the externally injected total for conservation diagnostics.
 
 ## 5. Gravity and virtual elevation
 
@@ -166,7 +169,7 @@ virtualElevationDrop = s * SLOPE_SCALE * dot(deltaP, d);
 
 ### Map rotation
 
-A toggle rotates the rendering so gravity always appears vertically downward. Visualization only: inverse-transform mouse coordinates back to graph coordinates; drawing, selection and editing work identically in both orientations; graph coordinates, physics and topology are unchanged.
+A toggle rotates the rendering so gravity always appears vertically downward; with zero inclination there is no rotation. Visualization only: inverse-transform mouse coordinates back to graph coordinates; drawing, selection and editing work identically in both orientations; graph coordinates, physics and topology are unchanged.
 
 ## 6. Data model
 
@@ -258,14 +261,14 @@ A wrapped loop can carry a nonzero total virtual elevation drop, so gravity cont
 
 ### Nodes
 
-- Circle radius represents storage capacity; water renders as fill rising from the node's terrain reference level with a clear water surface; empty, partially filled and full nodes are clearly distinguishable.
+- Circle radius represents capacity. Water renders as a horizontal (perpendicular to visual gravity) fill clipped to the circle: the surface sits at signed offset `(0.5 − fill) × diameter` from the center along visual down, so empty = dry circle, full = filled circle, half = filled to the center line. A bright surface line marks the level. Empty, partially filled and full nodes are clearly distinguishable.
 - Water surface elevation = terrain elevation + water depth.
 - The selected node displays numeric volume and capacity.
 - With map rotation on, "down" is always visually down.
 
 ### Segments and flow
 
-- Animated particles along segments: direction = actual flow sign; speed and density ∝ |actual flow|; none when actual flow is zero; slow nonzero flow must remain distinguishable from zero.
+- Animated particles along segments: direction = actual flow sign; speed and density increase with |actual flow| (a monotonic mapping is enough — pin one in the plan); none when actual flow is zero; slow nonzero flow must remain distinguishable from zero (minimum visible speed > 0 whenever flow ≠ 0).
 - Use the same `actualFlowRate` values that drove the simulation — never compute visual flow independently.
 - Particles traverse wrapped segments correctly across world borders.
 
@@ -275,13 +278,13 @@ Controls (minimal): pause/resume, reset, simulation speed, water injection (+ am
 
 ### Test A — vertical wrapped circulation loop
 
-- A vertical column of connected nodes (spacing L) spanning the world height; the first and last nodes are connected through Y wrapping, with the wrap segment continuing the same downhill direction (unwrapped displacement `(0, +L)`).
-- Gravity 180°, full inclination; one node starts with water.
+- A vertical column at `x = WORLD_WIDTH/2`, nodes at `y = 0, L, 2L, …, WORLD_HEIGHT−L` (spacing L), consecutive nodes connected, and the last connected back to the first through Y wrapping with unwrapped displacement `(0, +L)` — exactly one wrap segment.
+- Gravity 180°, full inclination; the top node (`y = 0`) starts full, all others empty.
 - Expected: the next node shows water within a few frames; water propagates downward; at the bottom seam it continues downhill, reappears at the top, and circulates endlessly. Water volume is conserved; exactly one wrap segment exists (no duplicates); flow direction is consistent across the seam; no forced equilibrium.
 
 ### Test B — central full node with radial fan
 
-- Central node completely full; four empty neighbors at exact bearings **180°, 100°, 90°, 80°**; identical segment length (60 px) and identical resistance for all four; gravity 180°, full inclination.
+- Central node completely full; four empty neighbors at exact bearings **180°, 100°, 90°, 80°** (bearing θ → offset `60 · [sinθ, −cosθ]`, same convention as §5); all nodes default radius; identical segment length (60 px) and identical resistance for all four; gravity 180°, full inclination.
 - Expected with defaults (k = 1.5, `MAX_WATER_DEPTH` = 10, s = 1, L = 60):
 
 | Bearing | Elevation drop | Initial potential (full → empty) | Expected initial behavior |
@@ -328,11 +331,11 @@ All configurable. Units: length/depth/elevation in px, volume in px³ (area × d
 | `CONTROL_MAX_RADIUS` | 60 px | full 90° inclination |
 | `INJECTION_AMOUNT` | 200 px³ | default injection (fixed or random range) |
 
-Tuning requirement: with these defaults, two default nodes (r = 6) joined by a 30 px segment equalize in roughly one second and satisfy the stability rule of §7; Test B's numbers come out exactly as tabulated above.
+Tuning requirement: with these defaults, two default nodes (r = 6) joined by a 30 px segment equalize with time constant `τ = effectiveResistance · area / 2 ≈ 1.0 s` and satisfy the stability rule of §7; Test B's numbers come out exactly as tabulated above.
 
 ## 11. Diagnostics
 
-Optional toggleable panel: total water, initial water, externally injected, externally removed, node count, segment count, timestep count, maximum total water ever seen, capacity-violation count, negative-volume-violation count, conservation error. Optionally per-segment flow rates and per-node fill percentages.
+Optional toggleable panel: total water, initial water, externally injected, externally removed, node count, segment count, timestep count, maximum total water ever seen, capacity-violation count, negative-volume-violation count, conservation error. Loading a scene or resetting zeroes injected/removed/steps/violations and sets initial water to the new total. Optionally per-segment flow rates and per-node fill percentages.
 
 ## 12. Architecture
 
