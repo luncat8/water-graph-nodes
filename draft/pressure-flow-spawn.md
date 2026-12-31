@@ -7,3 +7,10 @@ for both node and segment water storage modes.
 
 
 add view mode to view pressure
+
+properly create intersections. it should properly intersect same as paint do. and relax node positions to avoid very close to other.
+
+make test scene for Spawn on high pressure:
+line with 10 nodes, bottom 6 are filled with water. line is directed to 170 deg. pressure to spawn is 2. angle threshold = 30. gravity is 180 deg.
+ i expect is start new line from bottom node straight down along gravity. i expect it is not spawn from above nodes, because along gravity next direction and existing 170deg direction to existing node form very small angle 10<30. 
+ then i expect it continue spawn nodes til reach same node from it start because it is straight 180 deg below it in wrap Y map.
