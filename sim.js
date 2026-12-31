@@ -336,7 +336,7 @@ let _spawnSeen = new Uint8Array(0);
 // relieve the single most-pressured trapped unit, at most one spawn per step; a unit
 // blocked by geometry (angle/leftover) yields to the next most-pressured candidate
 function simSpawnStep() {
-	if (!CFG.spawnEnabled || GRAV.s <= 0) return;
+	if (!CFG.spawnEnabled || (!CFG.heightmap && GRAV.s <= 0)) return;
 	const units = CFG.segMode ? GR.segs : GR.nodes;
 	const n = units.length;
 	if (_spawnSeen.length < n) _spawnSeen = new Uint8Array(2 * n + 2);

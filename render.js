@@ -18,6 +18,10 @@ function pressureColor(p) {
 }
 let _segP = new Float64Array(0);
 let _nodeP = new Float64Array(0);
+let _segDownX = new Float64Array(0), _segDownY = new Float64Array(0), _segDownAng = new Float64Array(0);
+let _nodeDownAng = new Float64Array(0);
+const _gDown = { gx: 0, gy: 0, mag: 0 };
+const _ld = { x: 0, y: 0, angle: 0 };
 const _nodeIdx = new Map();
 function ensureNodeIdx() {
 	_nodeIdx.clear();
@@ -224,6 +228,15 @@ function drawPipe(s, x1, y1, x2, y2, emphasized, downX, downY, downAngle, press)
 	}
 	ctx.restore();
 }
+function localDownAt(x, y, effDx, effDy, out) {
+	elevGrad(x, y, _gDown);
+	const dx = _gDown.mag > 1e-9 ? -_gDown.gx / _gDown.mag : effDx;
+	const dy = _gDown.mag > 1e-9 ? -_gDown.gy / _gDown.mag : effDy;
+	out.x = VIEW.cos * dx - VIEW.sin * dy;
+	out.y = VIEW.sin * dx + VIEW.cos * dy;
+	out.angle = Math.atan2(-out.x, out.y);
+	return out;
+}
 function draw() {
 	if (!ctx) return;
 	validateSel();
@@ -260,6 +273,28 @@ function draw() {
 	const downX = VIEW.cos * effDx - VIEW.sin * effDy;
 	const downY = VIEW.sin * effDx + VIEW.cos * effDy;
 	const downAngle = Math.atan2(-downX, downY);
+	const localDown = CFG.heightmap;
+	if (localDown) {
+		const nS = GR.segs.length, nN = GR.nodes.length;
+		if (_segDownAng.length < nS) {
+			_segDownX = new Float64Array(2 * nS + 2);
+			_segDownY = new Float64Array(2 * nS + 2);
+			_segDownAng = new Float64Array(2 * nS + 2);
+		}
+		if (_nodeDownAng.length < nN) _nodeDownAng = new Float64Array(2 * nN + 2);
+		for (let i = 0; i < nS; i++) {
+			const s = GR.segs[i];
+			localDownAt(wrapCoord(s.na.x + s.dx * 0.5, CFG.W), wrapCoord(s.na.y + s.dy * 0.5, CFG.H), effDx, effDy, _ld);
+			_segDownX[i] = _ld.x;
+			_segDownY[i] = _ld.y;
+			_segDownAng[i] = _ld.angle;
+		}
+		for (let i = 0; i < nN; i++) {
+			const n = GR.nodes[i];
+			localDownAt(n.x, n.y, effDx, effDy, _ld);
+			_nodeDownAng[i] = _ld.angle;
+		}
+	}
 	// visible world is a screen-diagonal disc around the camera centre, in world units
 	screenToWorld(VIEW.cw * 0.5, VIEW.ch * 0.5, _vc);
 	const reach = Math.hypot(VIEW.cw, VIEW.ch) * 0.5 / VIEW.zoom;
@@ -271,6 +306,15 @@ function draw() {
 	for (let ky = ky0; ky <= ky1; ky++) {
 		for (let kx = kx0; kx <= kx1; kx++) {
 			const tx = kx * CFG.W, ty = ky * CFG.H;
+			if (CFG.heightmap && HM.tile) {
+				worldToScreen(tx, ty, _w2s);
+				ctx.save();
+				ctx.translate(_w2s.x, _w2s.y);
+				ctx.rotate(VIEW.phi);
+				ctx.scale(VIEW.zoom, VIEW.zoom);
+				ctx.drawImage(HM.tile, 0, 0, CFG.W, CFG.H);
+				ctx.restore();
+			}
 			ctx.strokeStyle = "rgba(255,255,255,0.07)";
 			ctx.lineWidth = 1;
 			ctx.beginPath();
@@ -292,7 +336,7 @@ function draw() {
 				if ((sx1 < -cull && sx2 < -cull) || (sx1 > VIEW.cw + cull && sx2 > VIEW.cw + cull) || (sy1 < -cull && sy2 < -cull) || (sy1 > VIEW.ch + cull && sy2 > VIEW.ch + cull)) continue;
 				const emphasized = linkId !== 0 && s.strokeId === linkId;
 				if (emphasized) strokeLine(sx1, sy1, sx2, sy2, "rgba(87,200,255,0.28)", (CFG.segMode ? s.w * VIEW.zoom : 2) + 10);
-					if (CFG.segMode) drawPipe(s, sx1, sy1, sx2, sy2, emphasized, downX, downY, downAngle, pipeP ? _segP[i] : undefined);
+					if (CFG.segMode) drawPipe(s, sx1, sy1, sx2, sy2, emphasized, localDown ? _segDownX[i] : downX, localDown ? _segDownY[i] : downY, localDown ? _segDownAng[i] : downAngle, pipeP ? _segP[i] : undefined);
 				else strokeLine(sx1, sy1, sx2, sy2, segColor(s.actRate), emphasized ? 6 : 2);
 				if (typeof SEL !== "undefined" && SEL.seg === s) strokeLine(sx1, sy1, sx2, sy2, "#ffd75c", 5);
 				if (typeof HOV !== "undefined" && HOV.seg === s) strokeLine(sx1, sy1, sx2, sy2, "#ffffff", 4);
@@ -347,7 +391,7 @@ function draw() {
 					ctx.arc(sx, sy, R, 0, 6.2832);
 					ctx.clip();
 					ctx.translate(sx, sy);
-					ctx.rotate(downAngle);
+					ctx.rotate(localDown ? _nodeDownAng[i] : downAngle);
 					ctx.fillStyle = "rgba(64,160,255,0.85)";
 					ctx.fillRect(-R, surface, 2 * R, R - surface);
 					ctx.strokeStyle = "#bfe6ff";

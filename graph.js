@@ -597,14 +597,22 @@ function addDrawSeg(x1, y1, x2, y2, startNode, endNodeHint, strokeId, stopAtFirs
 	DRAWRES.hit = hitNode;
 	return DRAWRES;
 }
-// Draw a gravity ray like paint, but stop at the first connection. The junction
+const SPAWN_MIN_GRADE = 0.02;
+// Draw a downhill ray like paint, but stop at the first connection. The junction
 // is eligible for a later spawn only through the normal pressure/drain checks.
 // Angle and tiny-merge guards refuse before the graph is changed.
 function spawnDrainFrom(unit) {
 	if (!unit || GRAV.s <= 0) return null;
 	const end = CFG.segMode ? (dropOf(unit) >= 0 ? unit.nb : unit.na) : unit;
 	const ex = end.x, ey = end.y;
-	const nx = ex + GRAV.dx * CFG.L, ny = ey + GRAV.dy * CFG.L;
+	let ux = GRAV.dx, uy = GRAV.dy;
+	if (CFG.heightmap) {
+		elevGrad(ex, ey, ELEV_GRAD);
+		if (ELEV_GRAD.mag <= SPAWN_MIN_GRADE) return null;
+		ux = -ELEV_GRAD.gx / ELEV_GRAD.mag;
+		uy = -ELEV_GRAD.gy / ELEV_GRAD.mag;
+	}
+	const nx = ex + ux * CFG.L, ny = ey + uy * CFG.L;
 	const target = nearestNodeAt(nx, ny, CFG.mergeTol);
 	let tdx, tdy, tlen;
 	if (target && target !== end) {
@@ -613,9 +621,9 @@ function spawnDrainFrom(unit) {
 		tlen = Math.hypot(tdx, tdy);
 		if (tlen < 0.5 * CFG.L) return null;
 	} else {
-		tdx = GRAV.dx * CFG.L; tdy = GRAV.dy * CFG.L; tlen = CFG.L;
+		tdx = ux * CFG.L; tdy = uy * CFG.L; tlen = CFG.L;
 	}
-	const ux = tdx / tlen, uy = tdy / tlen;
+	ux = tdx / tlen; uy = tdy / tlen;
 	for (let i = 0; i < GR.segs.length; i++) {
 		const s = GR.segs[i];
 		if (s.na !== end && s.nb !== end) continue;

@@ -63,6 +63,8 @@
 			<option value="C">Test C (demo)</option>
 			<option value="D">Test D (spawn)</option>
 			<option value="E">Test E (wrap spawn)</option>
+			<option value="F">Test F (heightmap)</option>
+			<option value="G">Test G (monotone)</option>
 		</select>
 		<button id="btnReset" type="button" title="Reload current scene">Reset</button>
 		<button id="btnSave" type="button">Save</button>
@@ -92,6 +94,12 @@
 		<label>Threshold <input id="pressureInp" type="range" min="0" max="4" step="0.5" value="2" title="Pressure (in full-units) that triggers a spawn"><span id="pressureVal" class="slidVal">2.0</span></label>
 		<label>Min angle <input id="angleInp" type="range" min="0" max="180" step="1" value="45" title="Smallest angle to an existing segment allowed for a new spawn segment"><span id="angleVal" class="slidVal">45°</span></label>
 	</div>
+	<div class="group" role="group" aria-label="Heightmap">
+		<span class="glabel">Heightmap</span>
+		<label><input id="chkHeightmap" type="checkbox" title="Generate a tileable noise heightmap and add it to the elevation gradient"> Generate</label>
+		<label>Scale <input id="hmScaleInp" type="range" min="80" max="400" step="10" value="160" title="Heightmap feature size, px"><span id="hmScaleVal" class="slidVal">160</span></label>
+		<label>Ampl <input id="hmAmpInp" type="range" min="0" max="400" step="10" value="120" title="Heightmap elevation amplitude, virtual units"><span id="hmAmpVal" class="slidVal">120</span></label>
+	</div>
 	<div class="group" role="group" aria-label="View">
 		<span class="glabel">View</span>
 		<label><input id="chkRotate" type="checkbox"> Rotate</label>
@@ -115,6 +123,7 @@
 <script src="torus.js"></script>
 <script src="graph.js"></script>
 <script src="gravity.js"></script>
+<script src="heightmap.js"></script>
 <script src="sim.js"></script>
 <script src="scenes.js"></script>
 <script src="render.js"></script>

@@ -12,7 +12,7 @@ sandbox.globalThis = sandbox;
 vm.createContext(sandbox);
 for (const src of srcs) vm.runInContext(fs.readFileSync(path.join(root, src), "utf8"), sandbox, { filename: src });
 const ev = (c) => vm.runInContext(c, sandbox);
-const A = ev("({CFG,GR,GRAV,SIM,EDIT,SEL,HOV,VIEW,PAN,PINCH,PTRS,HIT,segSegHit,deltaWrap,addNodeXY,addSegDisp,findSegBetween,clearGraph,mergeNodes,removeNode,degreeOf,relaxChainsAt,resizeNode,refreshRes,nearestNodeAt,addDrawSeg,setGravity,setGravityVec,dropOf,loadScene,serializeGraph,restoreGraph,saveGraph,simStep,simAdvance,simResetTotals,totalWater,fillTotals,injectTo,injectRandom,drainNode,setRotate,worldToScreen,screenToWorld,panBy,resetView,zoomAt,flowArrowsOn,flowParticlesOn,panBegin,panMove,panEnd,pinchSync,ptrDown,ptrUp,strokeBegin,strokeMove,strokeEnd,updateHover,deleteSelection,nodeTipText,segTipText,segColor,uiSyncGravity,segSolveH,segWaterAt,segDepthMean,resizeSeg,nodeDrawR,refreshDrawRadii,switchSegMode,addWaterAt,nodeStorage,buildAdjacency,pressureOf,canDrain,unitFill,simSpawnStep,spawnDrainFrom,pressureBucket,pressureColor,uiSyncPressure,draw})");
+const A = ev("({CFG,GR,GRAV,SIM,EDIT,SEL,HOV,VIEW,PAN,PINCH,PTRS,HIT,segSegHit,wrapCoord,deltaWrap,addNodeXY,addSegDisp,findSegBetween,clearGraph,mergeNodes,removeNode,degreeOf,relaxChainsAt,resizeNode,refreshRes,nearestNodeAt,addDrawSeg,setGravity,setGravityVec,dropOf,elevAt,elevGrad,ELEV_GRAD,HM,hmSample,hmGenerate,hmBuildTile,loadScene,serializeGraph,restoreGraph,saveGraph,simStep,simAdvance,simResetTotals,totalWater,fillTotals,injectTo,injectRandom,drainNode,setRotate,worldToScreen,screenToWorld,panBy,resetView,zoomAt,flowArrowsOn,flowParticlesOn,panBegin,panMove,panEnd,pinchSync,ptrDown,ptrUp,strokeBegin,strokeMove,strokeEnd,updateHover,deleteSelection,nodeTipText,segTipText,segColor,uiSyncGravity,segSolveH,segWaterAt,segDepthMean,resizeSeg,nodeDrawR,refreshDrawRadii,switchSegMode,addWaterAt,nodeStorage,buildAdjacency,pressureOf,canDrain,unitFill,simSpawnStep,spawnDrainFrom,pressureBucket,pressureColor,uiSyncPressure,uiSyncHeightmap,draw})");
 let passed = 0, failed = 0;
 function test(name, fn) {
 	try { fn(); passed++; console.log("ok " + name); }
@@ -30,6 +30,7 @@ function segBetween(a, b) {
 function fresh() {
 	A.clearGraph();
 	A.CFG.segMode = false;
+	A.CFG.heightmap = false;
 	A.setGravity(180, 1);
 	A.SIM.paused = false;
 	A.SIM.speed = 1;
@@ -1839,6 +1840,202 @@ test("fake_dom_boot_wires_pressure_controls", () => {
 		A.CFG.pressureThreshold = 2;
 		A.CFG.minSpawnAngle = 45;
 		A.CFG.pressureView = false;
+		fresh();
+	}
+});
+
+test("heightmap_noise_smooth_and_tileable", () => {
+	const old = { on: A.CFG.heightmap, scale: A.CFG.hmScale, amp: A.CFG.hmAmp };
+	const a = { h: 0, gx: 0, gy: 0 }, b = { h: 0, gx: 0, gy: 0 };
+	try {
+		A.CFG.heightmap = true;
+		A.CFG.hmScale = 160;
+		A.CFG.hmAmp = 200;
+		A.hmGenerate(424242);
+		A.hmSample(799.99, 300, a); A.hmSample(0.01, 300, b);
+		approx(a.h, b.h, 0.001, "x seam height");
+		approx(a.gx, b.gx, 0.01, "x seam slope");
+		A.hmSample(400, 599.99, a); A.hmSample(400, 0.01, b);
+		approx(a.h, b.h, 0.001, "y seam height");
+		approx(a.gy, b.gy, 0.01, "y seam slope");
+		let min = 1e9, max = -1e9, maxStep = 0, prev = null;
+		for (let x = 0; x <= 800; x++) {
+			A.hmSample(x, 300, a);
+			min = Math.min(min, a.h); max = Math.max(max, a.h);
+			if (prev !== null) maxStep = Math.max(maxStep, Math.abs(a.h - prev));
+			prev = a.h;
+		}
+		assert.ok(max - min > 0.5, "height range=" + (max - min));
+		assert.ok(maxStep < 0.05, "smooth 1px step=" + maxStep);
+		A.hmBuildTile();
+		const d = A.HM.tileData;
+		assert.ok(d && d.length === A.HM.tileW * A.HM.tileH * 4, "tile data present");
+		assert.strictEqual(d[3], 255, "tile opaque");
+		const colors = new Set();
+		for (let i = 0; i < d.length; i += 4 * 37) colors.add(d[i] + "," + d[i + 1] + "," + d[i + 2]);
+		assert.ok(colors.size > 20, "tile has varied colors: " + colors.size);
+	} finally {
+		A.CFG.heightmap = old.on; A.CFG.hmScale = old.scale; A.CFG.hmAmp = old.amp;
+		fresh();
+	}
+});
+
+test("heightmap_drop_adds_noise_across_wrap", () => {
+	const old = { on: A.CFG.heightmap, scale: A.CFG.hmScale, amp: A.CFG.hmAmp };
+	const a = { h: 0, gx: 0, gy: 0 }, b = { h: 0, gx: 0, gy: 0 };
+	try {
+		fresh();
+		A.CFG.heightmap = true;
+		A.CFG.hmScale = 160;
+		A.CFG.hmAmp = 200;
+		A.hmGenerate(424242);
+		const na = A.addNodeXY(795, 300), nb = A.addNodeXY(5, 300);
+		const s = A.addSegDisp(na, nb, A.deltaWrap(nb.x - na.x, 800), A.deltaWrap(nb.y - na.y, 600));
+		const tilt = A.GRAV.s * A.CFG.slopeK * (s.dx * A.GRAV.dx + s.dy * A.GRAV.dy);
+		A.hmSample(na.x, na.y, a); A.hmSample(nb.x, nb.y, b);
+		const noise = A.CFG.hmAmp * (a.h - b.h);
+		approx(A.dropOf(s), tilt + noise, 1e-9, "drop with noise");
+		assert.ok(Math.abs(noise) > 1e-6, "noise contributes");
+		A.CFG.heightmap = false;
+		approx(A.dropOf(s), tilt, 1e-9, "flat drop");
+		A.CFG.heightmap = true;
+		const e = A.elevAt(400, 300);
+		A.hmSample(400, 300, a);
+		approx(e, -A.GRAV.s * A.CFG.slopeK * (400 * A.GRAV.dx + 0 * A.GRAV.dy) + A.CFG.hmAmp * a.h, 1e-9, "elevAt");
+	} finally {
+		A.CFG.heightmap = old.on; A.CFG.hmScale = old.scale; A.CFG.hmAmp = old.amp;
+		fresh();
+	}
+});
+
+test("heightmap_spawn_follows_total_gradient", () => {
+	const old = { on: A.CFG.heightmap, scale: A.CFG.hmScale, amp: A.CFG.hmAmp };
+	try {
+		fresh();
+		A.CFG.heightmap = true;
+		A.CFG.hmScale = 160;
+		A.CFG.hmAmp = 260;
+		A.setGravity(180, 0.2);
+		A.hmGenerate(424242);
+		let spot = null;
+		for (let y = 20; y < 580; y += 20) {
+			for (let x = 20; x < 780; x += 20) {
+				A.elevGrad(x, y, A.ELEV_GRAD);
+				const mag = A.ELEV_GRAD.mag;
+				if (mag < 1) continue;
+				const ux = -A.ELEV_GRAD.gx / mag, uy = -A.ELEV_GRAD.gy / mag;
+				const dot = Math.max(-1, Math.min(1, ux * A.GRAV.dx + uy * A.GRAV.dy));
+				const deg = Math.acos(dot) * 180 / Math.PI;
+				if (deg > 90 && (!spot || mag > spot.mag)) spot = { x, y, ux, uy, mag };
+			}
+		}
+		assert.ok(spot, "found slope opposed to planar tilt");
+		const d = A.addNodeXY(spot.x, spot.y);
+		const u = A.addNodeXY(A.wrapCoord(spot.x - spot.ux * 30, 800), A.wrapCoord(spot.y - spot.uy * 30, 600));
+		A.addSegDisp(u, d, A.deltaWrap(d.x - u.x, 800), A.deltaWrap(d.y - u.y, 600));
+		u.water = u.cap; d.water = d.cap;
+		A.simResetTotals();
+		const seg = A.spawnDrainFrom(d);
+		assert.ok(seg, "spawn created");
+		const sx = seg.na === d ? seg.dx : -seg.dx, sy = seg.na === d ? seg.dy : -seg.dy;
+		const len = Math.hypot(sx, sy);
+		approx((sx * spot.ux + sy * spot.uy) / len, 1, 0.02, "aligns with total gradient");
+		const tiltDot = (sx * A.GRAV.dx + sy * A.GRAV.dy) / len;
+		assert.ok(tiltDot < -0.5, "heads against planar tilt: " + tiltDot);
+		approx(err(), 0, 1e-9, "conservation");
+	} finally {
+		A.CFG.heightmap = old.on; A.CFG.hmScale = old.scale; A.CFG.hmAmp = old.amp;
+		fresh();
+	}
+});
+
+test("heightmap_basin_prevents_spawn_and_tilt_dominated_flow", () => {
+	try {
+		A.loadScene("F");
+		assert.strictEqual(A.CFG.heightmap, true, "Test F enables heightmap");
+		const basin = A.GR.nodes.find((n) => A.pressureOf(n) >= 2 && A.elevGrad(n.x, n.y, A.ELEV_GRAD).mag < 0.02);
+		assert.ok(basin, "deep local minimum has pressure 2 and no gradient");
+		const initialIds = new Set(A.GR.segs.map((s) => s.id));
+		for (let i = 0; i < 120; i++) A.simStep();
+		assert.strictEqual(A.GR.segs.filter((s) => s.na === basin || s.nb === basin).length, 1, "no spawn from basin");
+		const spawned = A.GR.segs.filter((s) => !initialIds.has(s.id));
+		assert.ok(spawned.length > 0, "slope pair spawned");
+		const againstTilt = spawned.some((s) => s.dx * A.GRAV.dx + s.dy * A.GRAV.dy < -10);
+		assert.ok(againstTilt, "spawn followed total gradient against planar tilt");
+		approx(err(), 0, 1e-6, "conservation F");
+		A.loadScene("G");
+		assert.strictEqual(A.CFG.heightmap, true, "Test G enables heightmap");
+		assert.ok(A.CFG.hmAmp < 50 && A.GRAV.s === 1, "tilt dominated");
+		for (let i = 0; i < 200; i++) A.simStep();
+		assert.ok(A.GR.segs.length >= 8, "monotone chain grew: " + A.GR.segs.length);
+		for (let i = 0; i < A.GR.segs.length; i++) assert.ok(A.dropOf(A.GR.segs[i]) > 0, "positive drop");
+		const dxs = A.GR.segs.map((s) => s.dx);
+		assert.ok(Math.max(...dxs) - Math.min(...dxs) > 2, "channel bends with heightmap");
+		approx(err(), 0, 1e-6, "conservation G");
+	} finally {
+		fresh();
+	}
+});
+
+test("fake_dom_boot_wires_heightmap_controls_and_background", () => {
+	const ids = Array.from(html.matchAll(/id="([^"]+)"/g), (m) => m[1]);
+	const images = [];
+	const mkCtx = () => new Proxy({
+		createImageData: (w, h) => ({ width: w, height: h, data: new Uint8ClampedArray(w * h * 4) }),
+		putImageData() {},
+		drawImage: (img) => { images.push(img); }
+	}, { get: (t, k) => (k in t ? t[k] : () => {}), set: (t, k, v) => { t[k] = v; return true; } });
+	const els = {};
+	for (const id of ids) {
+		els[id] = {
+			id, value: "", checked: false, textContent: "", title: "", hidden: false, width: 0, height: 0,
+			style: {}, tagName: "DIV", setAttribute() {}, getAttribute() { return null; }, blur() {}, focus() {},
+			getBoundingClientRect() { return { left: 0, top: 0, width: 1280, height: 800 }; },
+			setPointerCapture() {}, releasePointerCapture() {}, addEventListener() {}, removeEventListener() {},
+			classList: { toggle() {}, add() {}, remove() {}, contains() { return false; } },
+			getContext() { return mkCtx(); }
+		};
+	}
+	sandbox.document = { getElementById: (id) => els[id] || null, createElement: () => ({ style: {}, getContext: () => mkCtx(), addEventListener() {}, setAttribute() {}, getBoundingClientRect() { return { left: 0, top: 0, width: 0, height: 0 }; } }), addEventListener() {} };
+	sandbox.innerWidth = 1280; sandbox.innerHeight = 800; sandbox.devicePixelRatio = 1;
+	let rafCb = null;
+	sandbox.requestAnimationFrame = (cb) => { rafCb = cb; return 1; };
+	sandbox.cancelAnimationFrame = () => {};
+	sandbox.addEventListener = () => {};
+	const old = { scale: A.CFG.hmScale, amp: A.CFG.hmAmp, seed: A.HM.seed, tile: A.HM.tile };
+	try {
+		A.CFG.heightmap = false;
+		ev("boot()");
+		assert.ok(typeof els.chkHeightmap.onchange === "function", "heightmap checkbox wired");
+		assert.ok(typeof els.hmScaleInp.onchange === "function", "scale slider wired");
+		assert.ok(typeof els.hmAmpInp.oninput === "function", "amplitude slider wired");
+		images.length = 0;
+		for (let i = 0; i < 3; i++) rafCb();
+		assert.strictEqual(images.length, 0, "no background tile when disabled");
+		els.chkHeightmap.checked = true; els.chkHeightmap.onchange();
+		assert.strictEqual(A.CFG.heightmap, true, "checkbox enables heightmap");
+		assert.ok(A.HM.tile && A.HM.imageData, "tile generated");
+		images.length = 0;
+		rafCb();
+		assert.ok(images.includes(A.HM.tile), "tile drawn tiled in background");
+		els.hmScaleInp.value = "240"; els.hmScaleInp.oninput(); els.hmScaleInp.onchange();
+		approx(A.CFG.hmScale, 240, 1e-9, "scale slider sets CFG");
+		assert.strictEqual(A.HM.baseNx, 4, "power-of-two lattice rebuilt");
+		els.hmAmpInp.value = "300"; els.hmAmpInp.oninput(); els.hmAmpInp.onchange();
+		approx(A.CFG.hmAmp, 300, 1e-9, "amplitude slider sets CFG");
+		rafCb();
+		assert.ok(images.includes(A.HM.tile), "regenerated tile drawn");
+		const data = A.serializeGraph();
+		assert.ok(data.hm && data.hm.on && data.hm.amp === 300, "heightmap serialized");
+		els.chkHeightmap.checked = false; els.chkHeightmap.onchange();
+		assert.strictEqual(A.CFG.heightmap, false, "checkbox disables heightmap");
+	} finally {
+		delete sandbox.document;
+		delete sandbox.requestAnimationFrame;
+		delete sandbox.cancelAnimationFrame;
+		delete sandbox.addEventListener;
+		A.CFG.heightmap = false; A.CFG.hmScale = old.scale; A.CFG.hmAmp = old.amp;
+		A.HM.seed = old.seed; A.HM.tile = old.tile; A.HM.tileCtx = null; A.HM.imageData = null;
 		fresh();
 	}
 });

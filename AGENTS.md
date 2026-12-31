@@ -55,6 +55,7 @@ getObj().data().action()
 	torus.js — owns wrap/near-copy/intersection geometry. edit for toroidal math.
 	graph.js — owns nodes/segments topology: add/split/merge/subdivide/relax/remove. edit for graph ops.
 	gravity.js — owns gravity vector and virtual elevation drop. edit for direction/inclination.
+	heightmap.js — owns tileable noise heightfield, its gradient and the cached tile image. edit for octaves, palette, grid resolution.
 	sim.js — owns fixed-step hydraulic phases, injection, conservation counters. edit for physics.
 	scenes.js — owns empty/Test A/Test B/Test C/Test D/Test E construction, save/load. edit for scenes.
 	render.js — owns canvas drawing and screen<->world transform. edit for tiles/particles/fill.

@@ -90,6 +90,111 @@ function sceneSpawn() {
 	for (let i = 0; i < 9; i++) addSegDisp(nodes[i], nodes[i + 1], dx, dy);
 	for (let i = 4; i < 10; i++) nodes[i].water = nodes[i].cap;
 }
+const HM_SCENE_SEED = 424242;
+const _hmG2 = { gx: 0, gy: 0, mag: 0 };
+function hmTrappedPair(x, y, ux, uy, step, upR) {
+	const d = addNodeXY(x, y, CFG.nodeR);
+	const wx = wrapCoord(x - ux * step, CFG.W), wy = wrapCoord(y - uy * step, CFG.H);
+	const u = addNodeXY(wx, wy, upR || CFG.nodeR);
+	addSegDisp(u, d, deltaWrap(d.x - u.x, CFG.W), deltaWrap(d.y - u.y, CFG.H));
+	u.water = u.cap;
+	d.water = d.cap;
+	return [u, d];
+}
+function hmFindBasin() {
+	let best = null;
+	const d = 8;
+	for (let y = d; y < CFG.H - d; y += d) {
+		for (let x = d; x < CFG.W - d; x += d) {
+			const e = elevAt(x, y);
+			let low = true;
+			for (let oy = -1; oy <= 1 && low; oy++) {
+				for (let ox = -1; ox <= 1; ox++) {
+					if ((ox || oy) && elevAt(x + ox * d, y + oy * d) < e) { low = false; break; }
+				}
+			}
+			if (low && (!best || e < best.e)) best = { x, y, e };
+		}
+	}
+	if (!best) return null;
+	for (let k = 0; k < 10; k++) {
+		elevGrad(best.x, best.y, ELEV_GRAD);
+		const gx = ELEV_GRAD.gx, gy = ELEV_GRAD.gy, e0 = elevAt(best.x, best.y);
+		const a = elevAt(best.x + 1, best.y) - 2 * e0 + elevAt(best.x - 1, best.y);
+		const b = elevAt(best.x, best.y + 1) - 2 * e0 + elevAt(best.x, best.y - 1);
+		const c = (elevAt(best.x + 1, best.y + 1) - elevAt(best.x + 1, best.y - 1) -
+			elevAt(best.x - 1, best.y + 1) + elevAt(best.x - 1, best.y - 1)) * 0.25;
+		const det = a * b - c * c;
+		if (!(det > 1e-9)) break;
+		const nx = wrapCoord(best.x - (b * gx - c * gy) / det, CFG.W);
+		const ny = wrapCoord(best.y - (-c * gx + a * gy) / det, CFG.H);
+		if (elevAt(nx, ny) > e0) break;
+		best.x = nx; best.y = ny; best.e = elevAt(nx, ny);
+	}
+	return best;
+}
+// Test F: noise-dominated terrain. A trapped pair on a slope spawns along the
+// total height gradient (bent away from tilt), while a pair at the deepest basin
+// has pressure 2 yet no downhill gradient and therefore does not spawn.
+function sceneHeightmap() {
+	CFG.segMode = false;
+	CFG.spawnEnabled = true;
+	CFG.pressureThreshold = 2;
+	CFG.minSpawnAngle = 30;
+	CFG.hmScale = 160;
+	CFG.hmAmp = 260;
+	CFG.heightmap = true;
+	setGravity(180, 0.2);
+	hmGenerate(HM_SCENE_SEED);
+	const basin = hmFindBasin();
+	let deflect = null, bestScore = -1;
+	for (let y = 10; y < CFG.H; y += 10) {
+		for (let x = 10; x < CFG.W; x += 10) {
+			elevGrad(x, y, ELEV_GRAD);
+			const mag = ELEV_GRAD.mag;
+			if (mag < 0.8) continue;
+			const ux = -ELEV_GRAD.gx / mag, uy = -ELEV_GRAD.gy / mag;
+			const dot = clamp(ux * GRAV.dx + uy * GRAV.dy, -1, 1);
+			const deg = Math.acos(dot) * 180 / Math.PI;
+			if (deg < 45) continue;
+			elevGrad(x + ux * 20, y + uy * 20, _hmG2);
+			if (_hmG2.mag < 0.8 || (-_hmG2.gx * ux - _hmG2.gy * uy) / _hmG2.mag < 0.6) continue;
+			const e = elevAt(x, y);
+			if (elevAt(x - ux * 30, y - uy * 30) < e || elevAt(x + ux * 30, y + uy * 30) > e) continue;
+			const score = deg * Math.min(mag, 3);
+			if (score > bestScore) {
+				bestScore = score;
+				deflect = { x, y, ux, uy };
+			}
+		}
+	}
+	if (deflect) hmTrappedPair(deflect.x, deflect.y, deflect.ux, deflect.uy, 30);
+	if (!basin) return;
+	let bestUp = null;
+	for (let a = 0; a < 360; a += 10) {
+		const rad = a * Math.PI / 180, dx = Math.cos(rad), dy = Math.sin(rad);
+		const wx = wrapCoord(basin.x + dx * 50, CFG.W), wy = wrapCoord(basin.y + dy * 50, CFG.H);
+		const e = elevAt(wx, wy);
+		if (!bestUp || e > bestUp.e) bestUp = { x: wx, y: wy, dx, dy, e };
+	}
+	if (bestUp) hmTrappedPair(basin.x, basin.y, bestUp.dx, bestUp.dy, 50);
+}
+// Test G: tilt-dominated terrain. Low amplitude leaves a monotone gradient, so
+// the trapped pair spawns a chain that keeps flowing with gentle noise bends.
+function sceneHeightmapMonotone() {
+	CFG.segMode = false;
+	CFG.spawnEnabled = true;
+	CFG.pressureThreshold = 2;
+	CFG.minSpawnAngle = 30;
+	CFG.hmScale = 160;
+	CFG.hmAmp = 25;
+	CFG.heightmap = true;
+	setGravity(180, 1);
+	hmGenerate(HM_SCENE_SEED);
+	elevGrad(CFG.W * 0.5, CFG.H * 0.3, ELEV_GRAD);
+	const mag = ELEV_GRAD.mag || 1;
+	hmTrappedPair(CFG.W * 0.5, CFG.H * 0.3, -ELEV_GRAD.gx / mag, -ELEV_GRAD.gy / mag, 30, 16);
+}
 // Test E: trapped full pairs across the x seam, y seam, corner, and one interior
 // control pair (gravity 225deg). Each downstream node reads pressure 2 and spawns
 // a downhill stub; y/corner stubs reappear across the seam in the neighbouring tile.
@@ -110,6 +215,7 @@ function sceneWrapSpawn() {
 }
 function serializeGraph() {
 	const data = { v: 2, mode: CFG.segMode ? "pipe" : "node", theta: GRAV.thetaDeg, s: GRAV.s, nodes: [], segs: [] };
+	if (CFG.heightmap) data.hm = { on: true, scale: CFG.hmScale, amp: CFG.hmAmp, seed: HM.seed };
 	for (let i = 0; i < GR.nodes.length; i++) {
 		const n = GR.nodes[i];
 		data.nodes.push({ id: n.id, x: n.x, y: n.y, r: n.r, water: n.water });
@@ -125,6 +231,12 @@ function restoreGraph(data) {
 	clearGraph();
 	CFG.segMode = data.v === 2 && data.mode === "pipe";
 	setGravity(isFinite(data.theta) ? data.theta : 180, isFinite(data.s) ? data.s : 1);
+	if (data.hm) {
+		CFG.heightmap = !!data.hm.on;
+		CFG.hmScale = isFinite(data.hm.scale) ? clamp(data.hm.scale, 40, 1000) : CFG.hmScale;
+		CFG.hmAmp = isFinite(data.hm.amp) ? clamp(data.hm.amp, 0, 2000) : CFG.hmAmp;
+		hmGenerate(isFinite(data.hm.seed) ? data.hm.seed : HM.seed);
+	} else CFG.heightmap = false;
 	const byId = new Map();
 	for (let i = 0; i < data.nodes.length; i++) {
 		const p = data.nodes[i];
@@ -170,16 +282,20 @@ function finishLoad() {
 	if (typeof uiSyncGravity === "function") uiSyncGravity();
 	if (typeof uiSyncMode === "function") uiSyncMode();
 	if (typeof uiSyncPressure === "function") uiSyncPressure();
+	if (typeof uiSyncHeightmap === "function") uiSyncHeightmap();
 }
 function loadScene(name) {
 	clearGraph();
 	setGravity(180, 1);
+	CFG.heightmap = false;
 	if (name === "A") sceneA();
 	else if (name === "B") sceneB();
 	else if (name === "C") sceneDemo();
 	else if (name === "D") sceneSpawn();
 	else if (name === "E") sceneWrapSpawn();
+	else if (name === "F") sceneHeightmap();
+	else if (name === "G") sceneHeightmapMonotone();
 	finishLoad();
 	return name;
 }
-if (typeof module !== "undefined") module.exports = { loadScene, sceneA, sceneB, sceneDemo, sceneSpawn, sceneWrapSpawn, serializeGraph, restoreGraph, saveGraph, loadGraph, addWaterAt };
+if (typeof module !== "undefined") module.exports = { loadScene, sceneA, sceneB, sceneDemo, sceneSpawn, sceneWrapSpawn, sceneHeightmap, sceneHeightmapMonotone, serializeGraph, restoreGraph, saveGraph, loadGraph, addWaterAt };

@@ -1,6 +1,8 @@
 // owns: gravity vector and virtual elevation drop
 // edit for: direction/inclination
 const GRAV = { thetaDeg: 180, s: 1, dx: 0, dy: 1 };
+const _hmElev = { h: 0, gx: 0, gy: 0 };
+const ELEV_GRAD = { gx: 0, gy: 0, mag: 0 };
 function syncGravity() {
 	const rad = GRAV.thetaDeg * Math.PI / 180;
 	GRAV.dx = Math.sin(rad);
@@ -22,10 +24,26 @@ function setGravityVec(px, py) {
 	syncGravity();
 }
 function dropOf(seg) {
-	return GRAV.s * CFG.slopeK * (seg.dx * GRAV.dx + seg.dy * GRAV.dy);
+	const tilt = GRAV.s * CFG.slopeK * (seg.dx * GRAV.dx + seg.dy * GRAV.dy);
+	if (!CFG.heightmap) return tilt;
+	// tilt uses the wrapped displacement; height is periodic, so raw endpoint coordinates are safe
+	return tilt + CFG.hmAmp * (hmSample(seg.na.x, seg.na.y, _hmElev).h - hmSample(seg.nb.x, seg.nb.y, _hmElev).h);
 }
 function elevAt(x, y) {
-	return -GRAV.s * CFG.slopeK * ((x - CFG.W * 0.5) * GRAV.dx + (y - CFG.H * 0.5) * GRAV.dy);
+	const tilt = -GRAV.s * CFG.slopeK * ((x - CFG.W * 0.5) * GRAV.dx + (y - CFG.H * 0.5) * GRAV.dy);
+	return tilt + (CFG.heightmap ? CFG.hmAmp * hmSample(x, y, _hmElev).h : 0);
+}
+// gradient of total elevation in world px; downhill direction is -grad
+function elevGrad(x, y, out) {
+	out.gx = -GRAV.s * CFG.slopeK * GRAV.dx;
+	out.gy = -GRAV.s * CFG.slopeK * GRAV.dy;
+	if (CFG.heightmap) {
+		hmSample(x, y, _hmElev);
+		out.gx += CFG.hmAmp * _hmElev.gx;
+		out.gy += CFG.hmAmp * _hmElev.gy;
+	}
+	out.mag = Math.hypot(out.gx, out.gy);
+	return out;
 }
 setGravity(180, 1);
-if (typeof module !== "undefined") module.exports = { GRAV, setGravity, setGravityVec, dropOf, elevAt };
+if (typeof module !== "undefined") module.exports = { GRAV, setGravity, setGravityVec, dropOf, elevAt, elevGrad, ELEV_GRAD };

@@ -30,6 +30,9 @@ const CFG = {
 	pressureThreshold: 2,
 	minSpawnAngle: 45,
 	pressureView: false,
+	heightmap: false,
+	hmScale: 160,
+	hmAmp: 120,
 	zoomMin: 0.25,
 	zoomMax: 8
 };

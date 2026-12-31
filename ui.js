@@ -8,6 +8,7 @@ let elChkRotate = null, elChkAdaptive = null, elChkDiag = null, elDiag = null, e
 let elFill = null, elEmpty = null, elSave = null, elLoad = null, elModeNodes = null, elModePipes = null, elModeMsg = null, elChkFreeSurface = null;
 let elChkArrows = null, elChkParticles = null;
 let elChkSpawn = null, elChkPressure = null, elPressure = null, elPressureVal = null, elAngle = null, elAngleVal = null;
+let elChkHeightmap = null, elHmScale = null, elHmScaleVal = null, elHmAmp = null, elHmAmpVal = null;
 function fmt(v, d) {
 	return v.toFixed(d === undefined ? 1 : d);
 }
@@ -78,6 +79,17 @@ function uiSyncPressure() {
 	if (elAngle) {
 		elAngle.value = CFG.minSpawnAngle;
 		if (elAngleVal) elAngleVal.textContent = Math.round(CFG.minSpawnAngle) + "°";
+	}
+}
+function uiSyncHeightmap() {
+	if (elChkHeightmap) elChkHeightmap.checked = CFG.heightmap;
+	if (elHmScale) {
+		elHmScale.value = CFG.hmScale;
+		if (elHmScaleVal) elHmScaleVal.textContent = Math.round(CFG.hmScale);
+	}
+	if (elHmAmp) {
+		elHmAmp.value = CFG.hmAmp;
+		if (elHmAmpVal) elHmAmpVal.textContent = Math.round(CFG.hmAmp);
 	}
 }
 function selectedUnit() {
@@ -207,6 +219,11 @@ function initUi() {
 	elPressureVal = $("pressureVal");
 	elAngle = $("angleInp");
 	elAngleVal = $("angleVal");
+	elChkHeightmap = $("chkHeightmap");
+	elHmScale = $("hmScaleInp");
+	elHmScaleVal = $("hmScaleVal");
+	elHmAmp = $("hmAmpInp");
+	elHmAmpVal = $("hmAmpVal");
 	elChkArrows.checked = flowArrowsOn();
 	elChkParticles.checked = flowParticlesOn();
 	elPause.onclick = () => { SIM.paused = !SIM.paused; uiSyncPause(); };
@@ -272,6 +289,25 @@ function initUi() {
 	elChkPressure.onchange = () => { CFG.pressureView = elChkPressure.checked; };
 	elPressure.oninput = () => { const v = parseFloat(elPressure.value); if (isFinite(v) && v >= 0) { CFG.pressureThreshold = v; if (elPressureVal) elPressureVal.textContent = fmt(v); } };
 	elAngle.oninput = () => { const v = parseFloat(elAngle.value); if (isFinite(v) && v >= 0 && v <= 180) { CFG.minSpawnAngle = v; if (elAngleVal) elAngleVal.textContent = Math.round(v) + "°"; } };
+	elChkHeightmap.onchange = () => {
+		CFG.heightmap = elChkHeightmap.checked;
+		if (CFG.heightmap) hmGenerate((Math.random() * 0x7fffffff) | 0);
+	};
+	elHmScale.oninput = () => { if (elHmScaleVal) elHmScaleVal.textContent = Math.round(parseFloat(elHmScale.value)); };
+	elHmScale.onchange = () => {
+		const v = parseFloat(elHmScale.value);
+		if (!isFinite(v) || v < 40) return;
+		CFG.hmScale = v;
+		uiSyncHeightmap();
+		hmGenerate(HM.seed);
+	};
+	elHmAmp.oninput = () => {
+		const v = parseFloat(elHmAmp.value);
+		if (!isFinite(v) || v < 0) return;
+		CFG.hmAmp = v;
+		if (elHmAmpVal) elHmAmpVal.textContent = Math.round(v);
+	};
+	elHmAmp.onchange = () => hmBuildTile();
 	elChkRotate.onchange = () => setRotate(elChkRotate.checked);
 	elChkAdaptive.onchange = () => { EDIT.adaptive = elChkAdaptive.checked; };
 	elChkDiag.onchange = () => {
@@ -298,7 +334,8 @@ function initUi() {
 	$("toolbar").addEventListener("click", (e) => { if (e.target.tagName === "BUTTON") e.target.blur(); });
 	uiSyncMode();
 	uiSyncPressure();
+	uiSyncHeightmap();
 	uiSyncPause();
 	drawGravity();
 }
-if (typeof module !== "undefined") module.exports = { initUi, uiSyncPause, uiSyncGravity, uiSyncMode, uiSyncPressure, drawGravity, nodeTipText, segTipText, uiHoverTip, uiHideTip, refreshDiag };
+if (typeof module !== "undefined") module.exports = { initUi, uiSyncPause, uiSyncGravity, uiSyncMode, uiSyncPressure, uiSyncHeightmap, drawGravity, nodeTipText, segTipText, uiHoverTip, uiHideTip, refreshDiag };
