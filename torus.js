@@ -27,7 +27,8 @@ function segSegHit(x1, y1, x2, y2, x3, y3, x4, y4) {
 	HIT.u = 0;
 	HIT.x = 0;
 	HIT.y = 0;
-	if (Math.abs(den) < 1e-12) return HIT;
+	// parallel threshold scales with the spans: near-collinear den is rounding noise, not a crossing
+	if (den === 0 || Math.abs(den) < 1e-9 * Math.hypot(rx, ry) * Math.hypot(sx, sy)) return HIT;
 	const cx = x3 - x1, cy = y3 - y1;
 	const t = (cx * sy - cy * sx) / den;
 	const u = (cx * ry - cy * rx) / den;

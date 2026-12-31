@@ -108,7 +108,9 @@ Pressure is also shown in node and segment tooltips.
   bindings.
 - `scenes.js` — `finishLoad` re-syncs pressure controls; Test D (`sceneSpawn`)
   provides the 10-node, 170° spawn acceptance scene with its bottom six nodes
-  full, threshold 2, minimum angle 30°, and gravity 180°.
+  full, threshold 2, minimum angle 30°, and gravity 180°; Test E
+  (`sceneWrapSpawn`) provides trapped full pairs across the x seam, y seam and
+  corner plus an interior control pair at gravity 225°.
 - `index.html` — Pressure group (Spawn checkbox, Threshold slider, Min-angle
   slider) and a Pressure view checkbox; range-slider CSS.
 
@@ -141,6 +143,14 @@ In `experiments/test.js`:
 - `spawn_stops_at_connection_when_junction_can_drain` — an insufficient-pressure
   junction with a downhill outlet does not spawn again.
 - `spawn_intersects_across_wrap` — the same intersection works across a wrap seam.
+- `pressure_across_wrap_seams_reads_two` — a trapped full node whose full upstream
+  node sits across the x or y seam reads pressure 2.
+- `spawn_from_x_seam_node_diagonal_gravity` — a trapped seam node spawns under
+  diagonal gravity (regression: endpoint at the draw start false-hit as t≈0).
+- `pipe_spawn_across_wrap_seam` — pipe mode: a full trapped segment whose downhill
+  end is across the seam spawns.
+- `scene_wrap_spawn_loads_and_spawns_across_seams` — Test E loads four trapped
+  pairs (x seam, y seam, corner, interior control) and all four spawn.
 - `spawn_relaxes_close_intersection` — relaxation removes the tiny leftover beside a junction.
 - `scene_spawn_*` — Test D blocks above nodes by the 10° angle, starts at the bottom,
   and wraps back to that same node; `scene_spawn_sim_column_closes` checks the

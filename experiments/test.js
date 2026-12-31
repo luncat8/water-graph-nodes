@@ -12,7 +12,7 @@ sandbox.globalThis = sandbox;
 vm.createContext(sandbox);
 for (const src of srcs) vm.runInContext(fs.readFileSync(path.join(root, src), "utf8"), sandbox, { filename: src });
 const ev = (c) => vm.runInContext(c, sandbox);
-const A = ev("({CFG,GR,GRAV,SIM,EDIT,SEL,HOV,VIEW,PAN,PINCH,PTRS,HIT,segSegHit,addNodeXY,addSegDisp,findSegBetween,clearGraph,mergeNodes,removeNode,degreeOf,relaxChainsAt,resizeNode,refreshRes,nearestNodeAt,addDrawSeg,setGravity,setGravityVec,dropOf,loadScene,serializeGraph,restoreGraph,saveGraph,simStep,simAdvance,simResetTotals,totalWater,fillTotals,injectTo,injectRandom,drainNode,setRotate,worldToScreen,screenToWorld,panBy,resetView,zoomAt,flowArrowsOn,flowParticlesOn,panBegin,panMove,panEnd,pinchSync,ptrDown,ptrUp,strokeBegin,strokeMove,strokeEnd,updateHover,deleteSelection,nodeTipText,segTipText,segColor,uiSyncGravity,segSolveH,segWaterAt,segDepthMean,resizeSeg,nodeDrawR,refreshDrawRadii,switchSegMode,addWaterAt,nodeStorage,buildAdjacency,pressureOf,canDrain,unitFill,simSpawnStep,spawnDrainFrom,pressureBucket,pressureColor,uiSyncPressure,draw})");
+const A = ev("({CFG,GR,GRAV,SIM,EDIT,SEL,HOV,VIEW,PAN,PINCH,PTRS,HIT,segSegHit,deltaWrap,addNodeXY,addSegDisp,findSegBetween,clearGraph,mergeNodes,removeNode,degreeOf,relaxChainsAt,resizeNode,refreshRes,nearestNodeAt,addDrawSeg,setGravity,setGravityVec,dropOf,loadScene,serializeGraph,restoreGraph,saveGraph,simStep,simAdvance,simResetTotals,totalWater,fillTotals,injectTo,injectRandom,drainNode,setRotate,worldToScreen,screenToWorld,panBy,resetView,zoomAt,flowArrowsOn,flowParticlesOn,panBegin,panMove,panEnd,pinchSync,ptrDown,ptrUp,strokeBegin,strokeMove,strokeEnd,updateHover,deleteSelection,nodeTipText,segTipText,segColor,uiSyncGravity,segSolveH,segWaterAt,segDepthMean,resizeSeg,nodeDrawR,refreshDrawRadii,switchSegMode,addWaterAt,nodeStorage,buildAdjacency,pressureOf,canDrain,unitFill,simSpawnStep,spawnDrainFrom,pressureBucket,pressureColor,uiSyncPressure,draw})");
 let passed = 0, failed = 0;
 function test(name, fn) {
 	try { fn(); passed++; console.log("ok " + name); }
@@ -1430,6 +1430,104 @@ test("spawn_intersects_across_wrap", () => {
 	assert.ok(A.GR.segs.every((s) => !(s.na === l && s.nb === r) && !(s.na === r && s.nb === l)), "wrapped crossed segment split");
 	invariants();
 	A.CFG.spawnEnabled = false;
+});
+
+test("pressure_across_wrap_seams_reads_two", () => {
+	fresh();
+	A.setGravity(180, 1);
+	const upY = A.addNodeXY(400, 580), downY = A.addNodeXY(400, 10);
+	upY.water = upY.cap; downY.water = downY.cap;
+	A.addSegDisp(upY, downY, 0, 30);
+	A.simResetTotals();
+	approx(A.pressureOf(downY), 2, 1e-9, "y-seam downstream pressure");
+	assert.strictEqual(A.canDrain(downY), false, "y-seam downstream trapped");
+	fresh();
+	A.setGravity(90, 1);
+	const upX = A.addNodeXY(780, 300), downX = A.addNodeXY(10, 300);
+	upX.water = upX.cap; downX.water = downX.cap;
+	A.addSegDisp(upX, downX, 30, 0);
+	A.simResetTotals();
+	approx(A.pressureOf(downX), 2, 1e-9, "x-seam downstream pressure");
+	assert.strictEqual(A.canDrain(downX), false, "x-seam downstream trapped");
+	invariants();
+});
+
+test("spawn_from_x_seam_node_diagonal_gravity", () => {
+	for (const theta of [225, 315]) {
+		fresh();
+		A.CFG.spawnEnabled = true;
+		A.CFG.pressureThreshold = 2;
+		A.CFG.minSpawnAngle = 30;
+		A.setGravity(theta, 1);
+		const d = A.addNodeXY(790, 300);
+		const u = A.addNodeXY(790 - A.GRAV.dx * 20, 300 - A.GRAV.dy * 20);
+		A.addSegDisp(u, d, A.deltaWrap(d.x - u.x, A.CFG.W), A.deltaWrap(d.y - u.y, A.CFG.H));
+		u.water = u.cap; d.water = d.cap;
+		A.simResetTotals();
+		approx(A.pressureOf(d), 2, 1e-9, "theta " + theta + " seam pressure");
+		assert.strictEqual(A.canDrain(d), false, "theta " + theta + " trapped");
+		const s0 = A.GR.segs.length, n0 = A.GR.nodes.length;
+		A.simStep();
+		assert.strictEqual(A.GR.segs.length, s0 + 1, "theta " + theta + " spawns across seam");
+		assert.strictEqual(A.GR.nodes.length, n0 + 1, "theta " + theta + " new node");
+		const ns = A.GR.segs[A.GR.segs.length - 1];
+		assert.ok(ns.na === d || ns.nb === d, "theta " + theta + " spawn attaches to seam node");
+		approx(ns.len, A.CFG.L, 1e-6, "theta " + theta + " spawn length");
+		assert.ok(Math.abs(err()) < 1e-9, "theta " + theta + " conservation err=" + err());
+		invariants();
+	}
+	A.CFG.spawnEnabled = false;
+	A.CFG.minSpawnAngle = 45;
+});
+
+test("pipe_spawn_across_wrap_seam", () => {
+	fresh();
+	A.CFG.segMode = true;
+	A.CFG.spawnEnabled = true;
+	A.CFG.pressureThreshold = 2;
+	A.CFG.minSpawnAngle = 30;
+	A.setGravity(180, 1);
+	const up = A.addNodeXY(400, 570), mid = A.addNodeXY(400, 590), down = A.addNodeXY(400, 10);
+	const sUp = A.addSegDisp(up, mid, 0, 20);
+	const sDown = A.addSegDisp(mid, down, 0, 20);
+	sUp.water = sUp.cap; sDown.water = sDown.cap;
+	A.simResetTotals();
+	approx(A.pressureOf(sDown), 2, 1e-9, "pipe seam pressure");
+	assert.strictEqual(A.canDrain(sDown), false, "pipe seam trapped");
+	const s0 = A.GR.segs.length, n0 = A.GR.nodes.length;
+	A.simStep();
+	assert.strictEqual(A.GR.segs.length, s0 + 1, "pipe seam spawn adds seg");
+	assert.strictEqual(A.GR.nodes.length, n0 + 1, "pipe seam spawn adds node");
+	const ns = A.GR.segs[A.GR.segs.length - 1];
+	assert.ok(ns.na === down || ns.nb === down, "pipe seam spawn attaches to downhill end");
+	assert.ok(Math.abs(err()) < 1e-9, "pipe seam conservation err=" + err());
+	invariants();
+	A.CFG.spawnEnabled = false;
+	A.CFG.minSpawnAngle = 45;
+	A.CFG.segMode = false;
+});
+
+test("scene_wrap_spawn_loads_and_spawns_across_seams", () => {
+	fresh();
+	A.loadScene("E");
+	assert.strictEqual(A.CFG.segMode, false, "node mode");
+	assert.strictEqual(A.CFG.spawnEnabled, true, "spawn on");
+	assert.strictEqual(A.CFG.pressureThreshold, 2, "threshold 2");
+	assert.strictEqual(A.CFG.minSpawnAngle, 30, "angle 30");
+	assert.strictEqual(A.GRAV.thetaDeg, 225, "gravity down-left");
+	assert.strictEqual(A.GR.nodes.length, 8, "4 pairs of nodes");
+	assert.strictEqual(A.GR.segs.length, 4, "4 seam/control segments");
+	for (let i = 1; i < A.GR.nodes.length; i += 2) {
+		approx(A.pressureOf(A.GR.nodes[i]), 2, 1e-9, "downstream node " + i + " pressure");
+		assert.strictEqual(A.canDrain(A.GR.nodes[i]), false, "downstream node " + i + " trapped");
+	}
+	A.simResetTotals();
+	const s0 = A.GR.segs.length;
+	for (let i = 0; i < 12; i++) A.simStep();
+	assert.ok(A.GR.segs.length >= s0 + 4, "seam pairs spawned, segs " + s0 + "->" + A.GR.segs.length);
+	invariants();
+	A.CFG.spawnEnabled = false;
+	A.CFG.minSpawnAngle = 45;
 });
 
 test("spawn_relaxes_close_intersection", () => {

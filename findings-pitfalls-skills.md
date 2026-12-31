@@ -11,3 +11,4 @@
 - Pipe-mode aggregate node storage is O(E) per call. In the renderer, compute it once for the selected node per frame, not for every node on every tile.
 - Paint/split topology edits can remove and reorder `GR.segs`; after a multi-hit draw, find new pieces by monotonically increasing segment id (preferring the spawn endpoint), not by the old array offset.
 - `addDrawSeg` continues through hits by design; spawn must request `stopAtFirstHit` or it creates an overshoot beyond the connection.
+- Draw-hit scans must ignore hits within `coincident` of the draw start: an endpoint sitting on the start point projects to t≈0±rounding (near-copy arithmetic makes it a coin flip, enriched at seams), and with `stopAtFirstHit` that false hit silently aborts a spawn. Guard by distance-from-start; likewise scale `segSegHit`'s parallel threshold by span lengths — near-collinear `den` is rounding noise (~1e-12 at length-30 spans), not a crossing.

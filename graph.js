@@ -490,6 +490,9 @@ function considerPoint(px, py, node, seg, curX, curY, vx, vy, vlen2) {
 	const t = ((px - curX) * vx + (py - curY) * vy) / vlen2;
 	if (t <= 0 || t >= 1) return;
 	const qx = curX + t * vx, qy = curY + t * vy;
+	// an endpoint sitting on the start point projects to t≈0±rounding; that is not a hit
+	const fx = qx - curX, fy = qy - curY;
+	if (fx * fx + fy * fy <= CFG.coincident * CFG.coincident) return;
 	const ex = px - qx, ey = py - qy;
 	if (ex * ex + ey * ey <= CFG.coincident * CFG.coincident) considerHit(t, qx, qy, 1, node, seg);
 }
@@ -533,7 +536,8 @@ function addDrawSeg(x1, y1, x2, y2, startNode, endNodeHint, strokeId, stopAtFirs
 				if (u > 0 && u < 1) {
 					const px = ax + u * s.dx, py = ay + u * s.dy;
 					const ex = x2 - px, ey = y2 - py;
-					if (ex * ex + ey * ey <= ct) {
+					const fx = px - curX, fy = py - curY;
+					if (ex * ex + ey * ey <= ct && fx * fx + fy * fy > ct) {
 						const dax = px - ax, day = py - ay;
 						const dbx = px - bx, dby = py - by;
 						if (dax * dax + day * day <= ct) considerHit(1, px, py, 1, s.na, s);

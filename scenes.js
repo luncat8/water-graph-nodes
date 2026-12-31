@@ -90,6 +90,24 @@ function sceneSpawn() {
 	for (let i = 0; i < 9; i++) addSegDisp(nodes[i], nodes[i + 1], dx, dy);
 	for (let i = 4; i < 10; i++) nodes[i].water = nodes[i].cap;
 }
+// Test E: trapped full pairs across the x seam, y seam, corner, and one interior
+// control pair (gravity 225deg). Each downstream node reads pressure 2 and spawns
+// a downhill stub; y/corner stubs reappear across the seam in the neighbouring tile.
+function sceneWrapSpawn() {
+	CFG.segMode = false;
+	CFG.spawnEnabled = true;
+	CFG.pressureThreshold = 2;
+	CFG.minSpawnAngle = 30;
+	setGravity(225, 1);
+	const spots = [[CFG.W - 10, CFG.H * 0.5], [CFG.W * 0.5, CFG.H - 10], [CFG.W - 10, CFG.H - 10], [CFG.W * 0.5, CFG.H * 0.5]];
+	for (let i = 0; i < spots.length; i++) {
+		const u = addNodeXY(spots[i][0] - GRAV.dx * 20, spots[i][1] - GRAV.dy * 20, CFG.nodeR);
+		const d = addNodeXY(spots[i][0], spots[i][1], CFG.nodeR);
+		addSegDisp(u, d, deltaWrap(d.x - u.x, CFG.W), deltaWrap(d.y - u.y, CFG.H));
+		u.water = u.cap;
+		d.water = d.cap;
+	}
+}
 function serializeGraph() {
 	const data = { v: 2, mode: CFG.segMode ? "pipe" : "node", theta: GRAV.thetaDeg, s: GRAV.s, nodes: [], segs: [] };
 	for (let i = 0; i < GR.nodes.length; i++) {
@@ -160,7 +178,8 @@ function loadScene(name) {
 	else if (name === "B") sceneB();
 	else if (name === "C") sceneDemo();
 	else if (name === "D") sceneSpawn();
+	else if (name === "E") sceneWrapSpawn();
 	finishLoad();
 	return name;
 }
-if (typeof module !== "undefined") module.exports = { loadScene, sceneA, sceneB, sceneDemo, sceneSpawn, serializeGraph, restoreGraph, saveGraph, loadGraph, addWaterAt };
+if (typeof module !== "undefined") module.exports = { loadScene, sceneA, sceneB, sceneDemo, sceneSpawn, sceneWrapSpawn, serializeGraph, restoreGraph, saveGraph, loadGraph, addWaterAt };

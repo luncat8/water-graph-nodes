@@ -59,3 +59,13 @@ validation: `node --check` on changed scripts passed; `node experiments/test.js`
 decisions: stop spawn at the first connection rather than drawing the remaining ray; normal simulation checks decide whether the junction should grow later.
 pitfalls: paint and spawn share intersection geometry but have different continuation semantics.
 next step suggestion: visually inspect a crossing in the browser and confirm there is no segment beyond the connection.
+
+plan 0.7 follow-up — wrap-seam spawn false hit
+changed: graph.js — fix: draw-hit endpoint scans ignore hits within coincident of the draw start point.
+changed: torus.js — fix: segSegHit parallel threshold scales with span lengths.
+changed: scenes.js/index.html — feature: Test E wrap-spawn scene (x seam, y seam, corner, interior control) + selector option.
+changed: experiments/test.js — tests: seam pressure x/y, diagonal-gravity seam spawn, pipe seam spawn, scene E acceptance.
+validation: `node --check` on changed scripts passed; `node experiments/test.js` passed 85/85; random aligned seam-spawn probe 400/400 (was 6 silent refusals).
+decisions: pressure already read 2 across seams; the refusal was geometric — an endpoint on the spawn start projected to t≈0±rounding (near-copy arithmetic at seams) and stopAtFirstHit aborted the spawn. Endpoint scans now use the same distance-from-start guard the crossing branch already had.
+pitfalls: exact t<=0 guards are coin flips under wrap arithmetic; near-collinear segSegHit den (~1e-12) needs a length-relative threshold.
+next step suggestion: visually confirm Test E in the browser — four downhill stubs appear, y/corner ones continuing across the seam; then continue or stop per user.
