@@ -1364,7 +1364,7 @@ test("spawn_skips_short_leftover", () => {
 	A.CFG.spawnEnabled = false;
 });
 
-test("spawn_skips_on_crossing", () => {
+test("spawn_intersects_on_crossing", () => {
 	fresh();
 	A.setGravity(180, 1);
 	A.CFG.spawnEnabled = true;
@@ -1372,7 +1372,87 @@ test("spawn_skips_on_crossing", () => {
 	const l = A.addNodeXY(300, 315), r = A.addNodeXY(500, 315);
 	A.addSegDisp(l, r, 200, 0);
 	A.simResetTotals();
-	assert.strictEqual(A.spawnDrainFrom(b), null, "crossing blocks spawn");
+	const seg = A.spawnDrainFrom(b);
+	assert.ok(seg, "spawn intersects and connects");
+	approx(seg.len, 15, 1e-6, "first piece to crossing");
+	const j = nodeAt(400, 315);
+	assert.ok(j, "intersection node at crossing");
+	assert.strictEqual(A.degreeOf(j), 3, "crossing junction connects without continuing");
+	assert.ok(!nodeAt(400, 330), "no overshoot node beyond intersection");
+	assert.ok(A.GR.segs.every((s) => !(s.na === l && s.nb === r) && !(s.na === r && s.nb === l)), "crossed segment split");
+	assert.ok(Math.abs(err()) < 1e-9, "conservation after intersect err=" + err());
+	invariants();
+	A.CFG.spawnEnabled = false;
+});
+
+test("spawn_stops_at_connection_when_junction_can_drain", () => {
+	fresh();
+	A.setGravity(180, 1);
+	A.CFG.spawnEnabled = true;
+	A.CFG.pressureThreshold = 2;
+	A.CFG.minSpawnAngle = 45;
+	const source = A.addNodeXY(400, 300);
+	const upstream = A.addNodeXY(400, 240);
+	source.water = source.cap;
+	upstream.water = upstream.cap;
+	A.addSegDisp(upstream, source, 0, 60);
+	const left = A.addNodeXY(300, 300), right = A.addNodeXY(500, 330);
+	A.addSegDisp(left, right, 200, 30);
+	A.simResetTotals();
+	A.simStep();
+	const junction = nodeAt(400, 315);
+	assert.ok(junction, "spawn connected at intersection");
+	assert.strictEqual(A.degreeOf(junction), 3, "connection has no continuation");
+	assert.ok(A.pressureOf(junction) < A.CFG.pressureThreshold, "junction pressure is insufficient");
+	assert.strictEqual(A.canDrain(junction), true, "junction can flow downhill");
+	assert.ok(!nodeAt(400, 330), "no overshoot endpoint");
+	const nodes = A.GR.nodes.length, segs = A.GR.segs.length;
+	for (let i = 0; i < 5; i++) A.simStep();
+	assert.strictEqual(A.GR.nodes.length, nodes, "no later spawn at draining junction");
+	assert.strictEqual(A.GR.segs.length, segs, "no overshoot segment after intersection");
+	invariants();
+	A.CFG.spawnEnabled = false;
+});
+
+test("spawn_intersects_across_wrap", () => {
+	fresh();
+	A.setGravity(180, 1);
+	A.CFG.spawnEnabled = true;
+	const e = A.addNodeXY(400, 580);
+	const l = A.addNodeXY(300, 10), r = A.addNodeXY(500, 10);
+	A.addSegDisp(l, r, 200, 0);
+	A.simResetTotals();
+	const seg = A.spawnDrainFrom(e);
+	assert.ok(seg, "wrapped spawn intersects");
+	approx(seg.len, A.CFG.L, 1e-6, "wrapped piece length");
+	const j = nodeAt(400, 10);
+	assert.ok(j, "wrapped intersection node");
+	assert.ok(A.GR.segs.every((s) => !(s.na === l && s.nb === r) && !(s.na === r && s.nb === l)), "wrapped crossed segment split");
+	invariants();
+	A.CFG.spawnEnabled = false;
+});
+
+test("spawn_relaxes_close_intersection", () => {
+	fresh();
+	A.setGravity(180, 1);
+	A.CFG.spawnEnabled = true;
+	const a = A.addNodeXY(100, 300), c = A.addNodeXY(208, 300), bb = A.addNodeXY(300, 300);
+	A.addSegDisp(a, c, 108, 0);
+	A.addSegDisp(c, bb, 92, 0);
+	const sp = A.addNodeXY(200, 270);
+	A.simResetTotals();
+	const seg = A.spawnDrainFrom(sp);
+	assert.ok(seg, "spawn crosses near node");
+	const j = nodeAt(200, 300);
+	assert.ok(j, "intersection node");
+	approx(c.x, 250, 1e-6, "close node relaxed away");
+	approx(c.y, 300, 1e-6, "close node stays on path");
+	let minLen = Infinity;
+	for (const s of A.GR.segs) {
+		if (s.na === j || s.nb === j) minLen = Math.min(minLen, s.len);
+	}
+	assert.ok(minLen > 20, "no tiny piece left at junction, min=" + minLen);
+	invariants();
 	A.CFG.spawnEnabled = false;
 });
 
@@ -1439,6 +1519,97 @@ test("spawn_one_per_step", () => {
 	assert.strictEqual(A.GR.segs.length, s0 + 1, "one spawn per step");
 	invariants();
 	A.CFG.spawnEnabled = false;
+});
+
+test("scene_spawn_loads_pressure_scene", () => {
+	fresh();
+	A.loadScene("D");
+	assert.strictEqual(A.CFG.segMode, false, "node mode");
+	assert.strictEqual(A.CFG.spawnEnabled, true, "spawn on");
+	assert.strictEqual(A.CFG.pressureThreshold, 2, "threshold 2");
+	assert.strictEqual(A.CFG.minSpawnAngle, 30, "angle 30");
+	assert.strictEqual(A.GRAV.thetaDeg, 180, "gravity down");
+	assert.strictEqual(A.GRAV.s, 1, "gravity strength");
+	assert.strictEqual(A.GR.nodes.length, 10, "10 nodes");
+	assert.strictEqual(A.GR.segs.length, 9, "9 segments");
+	const bottom = A.GR.nodes[9];
+	approx(bottom.x, A.CFG.W * 0.5, 1e-9, "bottom x");
+	approx(bottom.y, A.CFG.H - A.CFG.L, 1e-9, "bottom y");
+	for (let i = 4; i < 10; i++) approx(A.GR.nodes[i].water, A.GR.nodes[i].cap, 1e-9, "bottom 6 full " + i);
+	for (let i = 0; i < 4; i++) approx(A.GR.nodes[i].water, 0, 1e-9, "top 4 empty " + i);
+	approx(A.pressureOf(bottom), 2, 1e-9, "bottom pressure 2");
+	// 170deg line: unit direction from node i to i+1
+	const s = A.GR.segs[0];
+	const sl = Math.hypot(s.dx, s.dy);
+	const ux = s.dx / sl, uy = s.dy / sl;
+	const ang = Math.acos(Math.max(-1, Math.min(1, ux * 0 + uy * 1))) * 180 / Math.PI;
+	approx(ang, 10, 1e-6, "line 10deg off gravity");
+	assert.ok(ang < A.CFG.minSpawnAngle, "angle below threshold");
+});
+
+test("scene_spawn_only_bottom_node_spawns", () => {
+	fresh();
+	A.loadScene("D");
+	A.simResetTotals();
+	const bottom = A.GR.nodes[9];
+	for (let i = 0; i < 9; i++) {
+		assert.strictEqual(A.spawnDrainFrom(A.GR.nodes[i]), null, "above node " + i + " blocked by angle");
+	}
+	const seg = A.spawnDrainFrom(bottom);
+	assert.ok(seg, "bottom spawns");
+	approx(seg.dx, 0, 1e-9, "straight down x");
+	approx(seg.dy, A.CFG.L, 1e-9, "straight down y");
+	const nb = seg.na === bottom ? seg.nb : seg.na;
+	approx(nb.x, bottom.x, 1e-9, "new node below x");
+	approx(((nb.y - bottom.y) % A.CFG.H + A.CFG.H) % A.CFG.H, A.CFG.L, 1e-9, "new node below y wraps");
+	invariants();
+});
+
+test("scene_spawn_column_wraps_back_to_start", () => {
+	fresh();
+	A.loadScene("D");
+	A.simResetTotals();
+	const start = A.GR.nodes[9];
+	let cur = start, guard = 0, closed = false;
+	const colX = [];
+	while (guard < 30) {
+		const seg = A.spawnDrainFrom(cur);
+		assert.ok(seg, "spawn " + guard);
+		const nn = seg.na === cur ? seg.nb : seg.na;
+		colX.push(nn.x);
+		if (nn === start) { closed = true; break; }
+		cur = nn;
+		guard++;
+	}
+	assert.ok(closed, "column reaches start within 30 spawns");
+	for (let i = 0; i < colX.length; i++) approx(colX[i], start.x, 1e-9, "column straight x " + i);
+	assert.ok(A.GR.segs.length >= 19, "closed loop segments " + A.GR.segs.length);
+	assert.ok(A.degreeOf(start) >= 3, "start junction degree " + A.degreeOf(start));
+	invariants();
+});
+
+test("scene_spawn_sim_column_closes", () => {
+	fresh();
+	A.loadScene("D");
+	A.simResetTotals();
+	const bottom = A.GR.nodes[9];
+	const s0 = A.GR.segs.length, n0 = A.GR.nodes.length;
+	A.simStep();
+	assert.strictEqual(A.GR.segs.length, s0 + 1, "one spawn per sim step");
+	assert.strictEqual(A.GR.nodes.length, n0 + 1, "one node per sim step");
+	const seg = A.GR.segs.find((s) => (s.na === bottom || s.nb === bottom) && s.len === A.CFG.L);
+	assert.ok(seg, "new segment from bottom");
+	for (let step = 1; step < 600; step++) {
+		A.simStep();
+		if (A.GR.nodes.length === 29 && A.GR.segs.length === 29) break;
+	}
+	assert.strictEqual(A.GR.nodes.length, 29, "wrapped column node count");
+	assert.strictEqual(A.GR.segs.length, 29, "wrapped column segment count");
+	assert.strictEqual(A.degreeOf(bottom), 3, "column closes at the starting node");
+	for (let i = 10; i < A.GR.nodes.length; i++) approx(A.GR.nodes[i].x, bottom.x, 1e-9, "sim column stays straight " + i);
+	invariants();
+	A.CFG.spawnEnabled = false;
+	A.CFG.minSpawnAngle = 45;
 });
 
 test("pressure_tooltips_include_pressure", () => {

@@ -9,3 +9,5 @@
 - Parallel edits to the same file can silently clobber each other (last write wins from a stale snapshot): apply same-file edits sequentially and grep-verify each landed, or batch them atomically in one asserted script. A fake-DOM smoke over freshly added ids/handlers catches the losses headlessly.
 - For stroke-level visual metadata, tag nodes and segments with a stroke id, but on pointer-up prefer pre-existing nodes over nodes created during that stroke; otherwise a new node can occlude the intended existing endpoint. Keep these ids render-only and out of saves.
 - Pipe-mode aggregate node storage is O(E) per call. In the renderer, compute it once for the selected node per frame, not for every node on every tile.
+- Paint/split topology edits can remove and reorder `GR.segs`; after a multi-hit draw, find new pieces by monotonically increasing segment id (preferring the spawn endpoint), not by the old array offset.
+- `addDrawSeg` continues through hits by design; spawn must request `stopAtFirstHit` or it creates an overshoot beyond the connection.

@@ -43,17 +43,17 @@ A unit spawns when **all** hold:
    - pipe mode: no downhill segment at the downhill end (other than the unit)
      that is not full.
 
-Spawning creates a new segment + node of length `L` in the gravity direction
-from the unit's downhill end. After spawning, the new empty downhill segment
-becomes a drain, so the unit stops spawning until that segment fills and the
-pressure rebuilds — the channel extends one piece at a time, self-limiting to
-at most one spawn per simulation step. At most the single most-pressured
-qualifying unit spawns per step.
+Spawning draws a new length-`L` ray in the gravity direction from the unit's
+downhill end. After spawning, the new empty downhill segment becomes a drain,
+so the unit stops spawning until that segment fills and the pressure rebuilds —
+the channel extends one piece at a time, self-limiting to one spawn per
+simulation step. Candidates are considered in descending pressure order; a
+candidate refused by geometry yields to the next spawnable candidate.
 
 ## Spawn geometry and guards
 
-`spawnDrainFrom(unit)` (graph.js) creates the new topology and refuses when any
-guard fails, leaving the graph untouched:
+`spawnDrainFrom(unit)` (graph.js) applies these guards and creates the new
+topology:
 
 - **Direction.** Gravity unit vector `(GRAV.dx, GRAV.dy)`; new node at the
   downhill end plus `L` along it. In pipe mode the spawn end is the segment's
@@ -66,8 +66,11 @@ guard fails, leaving the graph untouched:
   new segment is drawn to that existing node instead of creating a new one
   (merge rules respected). If that merged segment would be shorter than
   `0.5 * L`, skip — no small leftovers.
-- **Crossings.** If the new segment would cross an existing segment in its
-  interior, skip, so spawn never creates an un-split crossing.
+- **Crossings.** Spawn uses paint's intersection geometry to split an existing
+  segment at the first hit and relax the affected chains, but stops at that
+  connection instead of drawing through it. The junction can spawn later only
+  when its own pressure and drain checks qualify; paint drawing still continues
+  through intersections.
 - **Duplicates.** `addSegDisp` dedups coincident segments, so a spawn can never
   create a duplicate edge.
 
@@ -103,7 +106,9 @@ Pressure is also shown in node and segment tooltips.
   heat in `draw`/`drawPipe`; scratch buffers `_segP`, `_nodeP`, `_nodeIdx`.
 - `ui.js` — `uiSyncPressure`, `nodePressure`, pressure in tooltips, control
   bindings.
-- `scenes.js` — `finishLoad` re-syncs pressure controls.
+- `scenes.js` — `finishLoad` re-syncs pressure controls; Test D (`sceneSpawn`)
+  provides the 10-node, 170° spawn acceptance scene with its bottom six nodes
+  full, threshold 2, minimum angle 30°, and gravity 180°.
 - `index.html` — Pressure group (Spawn checkbox, Threshold slider, Min-angle
   slider) and a Pressure view checkbox; range-slider CSS.
 
@@ -131,7 +136,15 @@ In `experiments/test.js`:
 - `spawn_merges_nearby_node` — a node at the target merges, no new node.
 - `spawn_skips_short_leftover` — a merge that would be shorter than `0.5·L`
   skips.
-- `spawn_skips_on_crossing` — an interior crossing skips.
+- `spawn_intersects_on_crossing` — an interior crossing splits and joins like paint,
+  without an overshoot segment beyond the junction.
+- `spawn_stops_at_connection_when_junction_can_drain` — an insufficient-pressure
+  junction with a downhill outlet does not spawn again.
+- `spawn_intersects_across_wrap` — the same intersection works across a wrap seam.
+- `spawn_relaxes_close_intersection` — relaxation removes the tiny leftover beside a junction.
+- `scene_spawn_*` — Test D blocks above nodes by the 10° angle, starts at the bottom,
+  and wraps back to that same node; `scene_spawn_sim_column_closes` checks the
+  real simulation dispatch through closure.
 - `spawn_respects_threshold` — threshold 1 spawns from a single full unit;
   threshold 2 does not.
 - `pipe_spawn_full_trapped_segment` — pipe mode: a full trapped segment spawns
@@ -150,5 +163,7 @@ In `experiments/test.js`:
 - Lower the threshold to 1 — a single full, trapped node spawns.
 - Raise the min angle to 90° — spawns stop when a near-downhill segment exists.
 - Pipe mode: a full trapped pipe spawns from its lower end.
+- Test D (spawn) — only the bottom node starts a straight downhill column; repeated
+  simulation steps wrap it back into that bottom node without spawning above.
 - Toggle the Pressure view — nodes/pipes light up by pressure heat; tooltips
   show the pressure value.

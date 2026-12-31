@@ -9,6 +9,7 @@ const _nsA = { x: 0, y: 0 };
 const _spA = { x: 0, y: 0 };
 const _ddA = { x: 0, y: 0 };
 const _ddM = { x: 0, y: 0 };
+const _ddHits = [];
 const _rchNodes = [], _rchSegs = [], _rchInc = [], _rchDone = [];
 const _rchX = [], _rchY = [], _rchNX = [], _rchNY = [];
 let _bT = 0, _bKind = -1, _bNode = null, _bSeg = null, _bX = 0, _bY = 0;
@@ -492,7 +493,7 @@ function considerPoint(px, py, node, seg, curX, curY, vx, vy, vlen2) {
 	const ex = px - qx, ey = py - qy;
 	if (ex * ex + ey * ey <= CFG.coincident * CFG.coincident) considerHit(t, qx, qy, 1, node, seg);
 }
-function addDrawSeg(x1, y1, x2, y2, startNode, endNodeHint, strokeId) {
+function addDrawSeg(x1, y1, x2, y2, startNode, endNodeHint, strokeId, stopAtFirstHit) {
 	DRAWRES.node = null;
 	DRAWRES.hit = null;
 	const mark = strokeId === undefined ? 0 : strokeId;
@@ -502,6 +503,7 @@ function addDrawSeg(x1, y1, x2, y2, startNode, endNodeHint, strokeId) {
 	let curX = _ddA.x, curY = _ddA.y;
 	const ct = CFG.coincident * CFG.coincident;
 	let hitNode = null;
+	_ddHits.length = 0;
 	for (let iter = 0; iter < 10000; iter++) {
 		const vx = x2 - curX, vy = y2 - curY;
 		const vlen2 = vx * vx + vy * vy;
@@ -560,9 +562,16 @@ function addDrawSeg(x1, y1, x2, y2, startNode, endNodeHint, strokeId) {
 			}
 		}
 		hitNode = mid;
+		_ddHits.push(mid);
 		curX = _bX;
 		curY = _bY;
 		curNode = mid;
+		if (stopAtFirstHit) break;
+	}
+	if (stopAtFirstHit && hitNode) {
+		endNodeHint = hitNode;
+		x2 = curX;
+		y2 = curY;
 	}
 	let endNode = endNodeHint && GR.nodeById.get(endNodeHint.id) === endNodeHint ? endNodeHint : null;
 	if (!endNode) endNode = nearestNodeAt(x2, y2, CFG.coincident);
@@ -577,16 +586,16 @@ function addDrawSeg(x1, y1, x2, y2, startNode, endNodeHint, strokeId) {
 			subdivideSeg(piece, mark);
 		}
 	}
-	if (hitNode) relaxChainsAt(hitNode);
+	for (let i = 0; i < _ddHits.length; i++) relaxChainsAt(_ddHits[i]);
 	DRAWRES.node = endNode;
 	DRAWRES.x = ex;
 	DRAWRES.y = ey;
 	DRAWRES.hit = hitNode;
 	return DRAWRES;
 }
-// spawn a new drainage segment + node from a unit (node in node mode, segment in pipe mode),
-// straight downhill along gravity. blocked by: too-small angle to an existing segment at the
-// spawn end, a mid-span crossing, or a merge that would leave a tiny leftover piece.
+// Draw a gravity ray like paint, but stop at the first connection. The junction
+// is eligible for a later spawn only through the normal pressure/drain checks.
+// Angle and tiny-merge guards refuse before the graph is changed.
 function spawnDrainFrom(unit) {
 	if (!unit || GRAV.s <= 0) return null;
 	const end = CFG.segMode ? (dropOf(unit) >= 0 ? unit.nb : unit.na) : unit;
@@ -598,7 +607,7 @@ function spawnDrainFrom(unit) {
 		nearXY(_spA, target.x, target.y, ex, ey);
 		tdx = _spA.x - ex; tdy = _spA.y - ey;
 		tlen = Math.hypot(tdx, tdy);
-		if (tlen < 0.5 * CFG.L) return null; // merge would leave a small leftover
+		if (tlen < 0.5 * CFG.L) return null;
 	} else {
 		tdx = GRAV.dx * CFG.L; tdy = GRAV.dy * CFG.L; tlen = CFG.L;
 	}
@@ -612,20 +621,19 @@ function spawnDrainFrom(unit) {
 		const ang = Math.acos(clamp((ux * sdx + uy * sdy) / slen, -1, 1)) * 180 / Math.PI;
 		if (ang < CFG.minSpawnAngle) return null;
 	}
+	const nextSegId = GR.nextSegId;
+	addDrawSeg(ex, ey, nx, ny, end, target && target !== end ? target : null, 0, true);
+	let fallback = null;
 	for (let i = 0; i < GR.segs.length; i++) {
 		const s = GR.segs[i];
-		if (s.na === end || s.nb === end) continue;
-		segSegHit(ex, ey, ex + tdx, ey + tdy, s.na.x, s.na.y, s.na.x + s.dx, s.na.y + s.dy);
-		if (HIT.hit && HIT.t > 1e-9 && HIT.t < 1 - 1e-9) return null;
+		if (s.id < nextSegId) continue;
+		if (!fallback) fallback = s;
+		if (s.na === end || s.nb === end) return s;
 	}
-	let seg;
-	if (target && target !== end) seg = addSegDisp(end, target, tdx, tdy);
-	else {
-		const node = addNodeXY(wrapCoord(nx, CFG.W), wrapCoord(ny, CFG.H), CFG.nodeR, 0);
-		seg = addSegDisp(end, node, tdx, tdy);
+	if (target && target !== end && DRAWRES.node === target) {
+		const merged = findSegBetween(end, target);
+		if (merged) return merged;
 	}
-	if (!seg) return null;
-	seg.strokeId = 0;
-	return seg;
+	return fallback;
 }
 if (typeof module !== "undefined") module.exports = { GR, HITNODE, HITSEG, DRAWRES, areaOf, addNodeXY, addSegDisp, findSegBetween, removeSeg, removeNode, clearGraph, resizeNode, refreshRes, nearestNodeAt, hitNodeAt, nearestSegAt, subdivideSeg, splitSegAt, mergeNodes, addDrawSeg, degreeOf, relaxChain, relaxChainsAt, spawnDrainFrom };

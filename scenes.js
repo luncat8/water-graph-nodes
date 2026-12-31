@@ -1,4 +1,4 @@
-// owns: empty/Test A/Test B/Test C construction, save/load serialization
+// owns: empty/Test A/Test B/Test C/Test D construction, save/load serialization
 // edit for: scenes
 const SAVE_KEY = "water-graph-nodes-v1";
 // node mode fills the nearest node, pipe mode the nearest segment
@@ -71,6 +71,25 @@ function sceneDemo() {
 	addWaterAt(ridge[4].x, ridge[4].y, 0.75);
 	addWaterAt(diag0.x, diag0.y, 0.5);
 }
+// Test D: a 170deg, 10-node line with its bottom six nodes full. Spacing 2L
+// keeps the vertical wrap column clear of nearby nodes until it closes at the bottom.
+function sceneSpawn() {
+	CFG.segMode = false;
+	CFG.spawnEnabled = true;
+	CFG.pressureThreshold = 2;
+	CFG.minSpawnAngle = 30;
+	const step = 2 * CFG.L;
+	const rad = 170 * Math.PI / 180;
+	const dx = step * Math.sin(rad), dy = -step * Math.cos(rad);
+	const bx = CFG.W * 0.5, by = CFG.H - CFG.L;
+	const nodes = [];
+	for (let i = 0; i < 10; i++) {
+		const k = 9 - i;
+		nodes.push(addNodeXY(bx - k * dx, by - k * dy, CFG.nodeR));
+	}
+	for (let i = 0; i < 9; i++) addSegDisp(nodes[i], nodes[i + 1], dx, dy);
+	for (let i = 4; i < 10; i++) nodes[i].water = nodes[i].cap;
+}
 function serializeGraph() {
 	const data = { v: 2, mode: CFG.segMode ? "pipe" : "node", theta: GRAV.thetaDeg, s: GRAV.s, nodes: [], segs: [] };
 	for (let i = 0; i < GR.nodes.length; i++) {
@@ -140,7 +159,8 @@ function loadScene(name) {
 	if (name === "A") sceneA();
 	else if (name === "B") sceneB();
 	else if (name === "C") sceneDemo();
+	else if (name === "D") sceneSpawn();
 	finishLoad();
 	return name;
 }
-if (typeof module !== "undefined") module.exports = { loadScene, sceneA, sceneB, sceneDemo, serializeGraph, restoreGraph, saveGraph, loadGraph, addWaterAt };
+if (typeof module !== "undefined") module.exports = { loadScene, sceneA, sceneB, sceneDemo, sceneSpawn, serializeGraph, restoreGraph, saveGraph, loadGraph, addWaterAt };

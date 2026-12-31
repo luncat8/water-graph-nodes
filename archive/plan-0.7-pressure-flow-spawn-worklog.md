@@ -38,3 +38,24 @@ pitfalls:
 next step suggestion:
 - browser visual pass: enable Spawn on Test A/B, lower threshold, toggle Pressure view;
   confirm the channel extends downhill and the heat map matches tooltips.
+
+plan 0.7 follow-up — spawn intersections and Test D
+changed: graph.js — fix: spawn uses paint splitting/near-copy intersections, relaxes every hit, and returns the spawned piece after segment reordering.
+changed: sim.js — fix: geometry-blocked candidates yield to the next pressured trapped unit.
+changed: scenes.js/index.html — feature: Test D spawn scene and selector option.
+changed: experiments/test.js — tests: crossing, wrap, relaxation, and scene acceptance.
+validation: `node --check` on changed scripts passed; `node experiments/test.js` passed 80/80.
+validation: Test D simulation probe made 20 spawns and closed at the original bottom node at step 534.
+decisions: reuse addDrawSeg for paint-equivalent intersections; use pressure-order fallback so blocked above nodes cannot suppress the bottom spawn.
+decisions: Test D uses 2L node spacing to keep the tilted line clear of the vertical wrap column.
+pitfalls: paint can remove/reorder segments during a split; identify spawned pieces by segment id, not array position.
+next step suggestion: visually inspect Test D in the browser and confirm the wrapped column closes at the bottom node.
+
+plan 0.7 follow-up — spawn connection overshoot
+changed: graph.js — fix: spawn requests stop-at-first-hit while paint retains its through-intersection behavior.
+changed: experiments/test.js — tests: crossing degree, no overshoot node, and no later spawn at a draining low-pressure junction.
+changed: plan-0.7-pressure-flow-spawn.md — docs: crossing spawn stops at the connection; later growth is pressure/drain gated.
+validation: `node --check` on changed scripts passed; `node experiments/test.js` passed 81/81; 100-step crossing probe stayed at 9 nodes/8 segments.
+decisions: stop spawn at the first connection rather than drawing the remaining ray; normal simulation checks decide whether the junction should grow later.
+pitfalls: paint and spawn share intersection geometry but have different continuation semantics.
+next step suggestion: visually inspect a crossing in the browser and confirm there is no segment beyond the connection.

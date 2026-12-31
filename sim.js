@@ -332,19 +332,29 @@ function canDrainSeg(seg) {
 function canDrain(unit) {
 	return CFG.segMode ? canDrainSeg(unit) : canDrainNode(unit);
 }
-// relieve the single most-pressured trapped unit, at most one spawn per step
+let _spawnSeen = new Uint8Array(0);
+// relieve the single most-pressured trapped unit, at most one spawn per step; a unit
+// blocked by geometry (angle/leftover) yields to the next most-pressured candidate
 function simSpawnStep() {
 	if (!CFG.spawnEnabled || GRAV.s <= 0) return;
 	const units = CFG.segMode ? GR.segs : GR.nodes;
-	let best = null, bestP = -1;
-	for (let i = 0; i < units.length; i++) {
-		const u = units[i];
-		if (canDrain(u)) continue;
-		const p = pressureOf(u);
-		if (p < CFG.pressureThreshold) continue;
-		if (p > bestP) { bestP = p; best = u; }
+	const n = units.length;
+	if (_spawnSeen.length < n) _spawnSeen = new Uint8Array(2 * n + 2);
+	for (let i = 0; i < n; i++) _spawnSeen[i] = 0;
+	for (let attempt = 0; attempt < n; attempt++) {
+		let best = null, bestP = -1, bestIdx = -1;
+		for (let i = 0; i < n; i++) {
+			if (_spawnSeen[i]) continue;
+			const u = units[i];
+			if (canDrain(u)) continue;
+			const p = pressureOf(u);
+			if (p < CFG.pressureThreshold) continue;
+			if (p > bestP) { bestP = p; best = u; bestIdx = i; }
+		}
+		if (!best) return;
+		_spawnSeen[bestIdx] = 1;
+		if (spawnDrainFrom(best)) return;
 	}
-	if (best) spawnDrainFrom(best);
 }
 function simAdvance(realDt) {
 	if (SIM.paused || !(realDt > 0)) return 0;
