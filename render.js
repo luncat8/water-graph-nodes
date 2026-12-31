@@ -4,6 +4,25 @@ const VIEW = { rotate: false, cw: 1280, ch: 800, dpr: 1, phi: 0, cos: 1, sin: 0,
 const FLOW_IDLE = "#41506b";
 const FLOW_POS = ["#3f7fbf", "#57c8ff", "#d6f3ff"];
 const FLOW_NEG = ["#c98a3f", "#ffb35c", "#ffe3b3"];
+// pressure heat: none -> blue -> green -> amber -> red; pressure reaches 2 (full + full upstream)
+const PRESSURE_COLORS = ["#16263f", "#2a6cb0", "#3fae5a", "#d6c13a", "#e0563f"];
+function pressureBucket(p) {
+	if (p <= 0) return 0;
+	if (p < 0.5) return 1;
+	if (p < 1) return 2;
+	if (p < 1.5) return 3;
+	return 4;
+}
+function pressureColor(p) {
+	return PRESSURE_COLORS[pressureBucket(p)];
+}
+let _segP = new Float64Array(0);
+let _nodeP = new Float64Array(0);
+const _nodeIdx = new Map();
+function ensureNodeIdx() {
+	_nodeIdx.clear();
+	for (let i = 0; i < GR.nodes.length; i++) _nodeIdx.set(GR.nodes[i], i);
+}
 const _w2s = { x: 0, y: 0 };
 const _vc = { x: 0, y: 0 };
 const _zw = { x: 0, y: 0 };
@@ -135,11 +154,33 @@ function pipeSurfaceU(f, x0, a, b) {
 	return (lo + hi) * 0.5;
 }
 // Clip the water half-plane to the pipe band; its boundary is the free surface.
-function drawPipe(s, x1, y1, x2, y2, emphasized, downX, downY, downAngle) {
+function drawPipe(s, x1, y1, x2, y2, emphasized, downX, downY, downAngle, press) {
 	// pipe band and surface offset are world geometry, so they scale with zoom; hairlines stay screen-constant elsewhere
 	const width = (s.w + (emphasized ? 4 : 0)) * VIEW.zoom;
 	ctx.lineCap = "butt";
-	strokeLine(x1, y1, x2, y2, "#1b2a40", width);
+	const pHot = CFG.pressureView ? pressureBucket(press === undefined ? pressureOf(s) : press) : -1;
+	const bandColor = pHot >= 0 ? pressureColor(pHot) : "#1b2a40";
+	strokeLine(x1, y1, x2, y2, bandColor, width);
+	if (pHot >= 0) {
+		const dx = x2 - x1, dy = y2 - y1;
+		const len = Math.hypot(dx, dy);
+		if (len > 1e-9) {
+			const half = Math.max(0.5, (width - 2) * 0.5);
+			const nx = -dy / len * half, ny = dx / len * half;
+			ctx.save();
+			ctx.beginPath();
+			ctx.moveTo(x1 + nx, y1 + ny);
+			ctx.lineTo(x2 + nx, y2 + ny);
+			ctx.lineTo(x2 - nx, y2 - ny);
+			ctx.lineTo(x1 - nx, y1 - ny);
+			ctx.closePath();
+			ctx.clip();
+			ctx.fillStyle = bandColor;
+			ctx.fillRect(x1 - half, y1 - half, dx + 2 * half, dy + 2 * half);
+			ctx.restore();
+		}
+		return;
+	}
 	if (!(s.water > 0)) return;
 	const dx = x2 - x1, dy = y2 - y1;
 	const len = Math.hypot(dx, dy);
@@ -191,6 +232,26 @@ function draw() {
 	const selectedNode = typeof SEL !== "undefined" && SEL.node && GR.nodeById.get(SEL.node.id) === SEL.node ? SEL.node : null;
 	const selectedStorage = selectedNode ? nodeStorage(selectedNode) : null;
 	if (CFG.segMode) for (let i = 0; i < GR.segs.length; i++) segSolveH(GR.segs[i]);
+	const pipeP = CFG.pressureView && CFG.segMode;
+	if (pipeP) {
+		if (_segP.length < GR.segs.length) _segP = new Float64Array(GR.segs.length);
+		for (let i = 0; i < GR.segs.length; i++) _segP[i] = pressureOf(GR.segs[i]);
+	}
+	if (CFG.pressureView) {
+		if (_nodeP.length < GR.nodes.length) _nodeP = new Float64Array(GR.nodes.length);
+		if (pipeP) {
+			ensureNodeIdx();
+			for (let i = 0; i < GR.nodes.length; i++) _nodeP[i] = 0;
+			for (let j = 0; j < GR.segs.length; j++) {
+				const q = GR.segs[j], pv = _segP[j];
+				const ai = _nodeIdx.get(q.na), bi = _nodeIdx.get(q.nb);
+				if (pv > _nodeP[ai]) _nodeP[ai] = pv;
+				if (pv > _nodeP[bi]) _nodeP[bi] = pv;
+			}
+		} else {
+			for (let i = 0; i < GR.nodes.length; i++) _nodeP[i] = pressureOf(GR.nodes[i]);
+		}
+	}
 	updatePhi();
 	ctx.setTransform(VIEW.dpr, 0, 0, VIEW.dpr, 0, 0);
 	ctx.fillStyle = "#0b1220";
@@ -231,7 +292,7 @@ function draw() {
 				if ((sx1 < -cull && sx2 < -cull) || (sx1 > VIEW.cw + cull && sx2 > VIEW.cw + cull) || (sy1 < -cull && sy2 < -cull) || (sy1 > VIEW.ch + cull && sy2 > VIEW.ch + cull)) continue;
 				const emphasized = linkId !== 0 && s.strokeId === linkId;
 				if (emphasized) strokeLine(sx1, sy1, sx2, sy2, "rgba(87,200,255,0.28)", (CFG.segMode ? s.w * VIEW.zoom : 2) + 10);
-				if (CFG.segMode) drawPipe(s, sx1, sy1, sx2, sy2, emphasized, downX, downY, downAngle);
+					if (CFG.segMode) drawPipe(s, sx1, sy1, sx2, sy2, emphasized, downX, downY, downAngle, pipeP ? _segP[i] : undefined);
 				else strokeLine(sx1, sy1, sx2, sy2, segColor(s.actRate), emphasized ? 6 : 2);
 				if (typeof SEL !== "undefined" && SEL.seg === s) strokeLine(sx1, sy1, sx2, sy2, "#ffd75c", 5);
 				if (typeof HOV !== "undefined" && HOV.seg === s) strokeLine(sx1, sy1, sx2, sy2, "#ffffff", 4);
@@ -271,15 +332,15 @@ function draw() {
 				worldToScreen(n.x + tx, n.y + ty, _w2s);
 				const sx = _w2s.x, sy = _w2s.y;
 				if (sx < -R - 40 || sx > VIEW.cw + R + 40 || sy < -R - 40 || sy > VIEW.ch + R + 40) continue;
-				ctx.beginPath();
-				ctx.arc(sx, sy, R, 0, 6.2832);
-				ctx.fillStyle = "rgba(10,18,32,0.92)";
-				ctx.fill();
-				ctx.strokeStyle = "#9fb6d9";
-				ctx.lineWidth = 1.5;
-				ctx.stroke();
-				// surface offset (0.5-fill)*diameter along visual down: empty sits at the bottom edge, full floods the circle
-				if (!CFG.segMode && n.water > 0) {
+					ctx.beginPath();
+					ctx.arc(sx, sy, R, 0, 6.2832);
+					ctx.fillStyle = CFG.pressureView ? pressureColor(_nodeP[i]) : "rgba(10,18,32,0.92)";
+					ctx.fill();
+					ctx.strokeStyle = "#9fb6d9";
+					ctx.lineWidth = 1.5;
+					ctx.stroke();
+					// surface offset (0.5-fill)*diameter along visual down: empty sits at the bottom edge, full floods the circle
+					if (!CFG.segMode && n.water > 0 && !CFG.pressureView) {
 					const surface = (0.5 - n.water / n.cap) * 2 * R;
 					ctx.save();
 					ctx.beginPath();
@@ -332,4 +393,4 @@ function startLoop() {
 	_lastTs = 0;
 	requestAnimationFrame(frameLoop);
 }
-if (typeof module !== "undefined") module.exports = { VIEW, initRender, resizeView, setRotate, updatePhi, worldToScreen, screenToWorld, panBy, resetView, zoomAt, flowArrowsOn, flowParticlesOn, updateParticles, draw, startLoop, pipeAreaFrac, pipeSurfaceU };
+if (typeof module !== "undefined") module.exports = { VIEW, initRender, resizeView, setRotate, updatePhi, worldToScreen, screenToWorld, panBy, resetView, zoomAt, flowArrowsOn, flowParticlesOn, updateParticles, draw, startLoop, pipeAreaFrac, pipeSurfaceU, pressureBucket, pressureColor };

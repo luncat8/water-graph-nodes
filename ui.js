@@ -7,6 +7,7 @@ let elGrav = null, elGravCtx = null, elGravVal = null;
 let elChkRotate = null, elChkAdaptive = null, elChkDiag = null, elDiag = null, elTip = null, elChkRain = null;
 let elFill = null, elEmpty = null, elSave = null, elLoad = null, elModeNodes = null, elModePipes = null, elModeMsg = null, elChkFreeSurface = null;
 let elChkArrows = null, elChkParticles = null;
+let elChkSpawn = null, elChkPressure = null, elPressure = null, elPressureVal = null, elAngle = null, elAngleVal = null;
 function fmt(v, d) {
 	return v.toFixed(d === undefined ? 1 : d);
 }
@@ -67,12 +68,37 @@ function uiSyncMode() {
 	if (elChkArrows) elChkArrows.checked = flowArrowsOn();
 	if (elChkParticles) elChkParticles.checked = flowParticlesOn();
 }
+function uiSyncPressure() {
+	if (elChkSpawn) elChkSpawn.checked = CFG.spawnEnabled;
+	if (elChkPressure) elChkPressure.checked = CFG.pressureView;
+	if (elPressure) {
+		elPressure.value = CFG.pressureThreshold;
+		if (elPressureVal) elPressureVal.textContent = fmt(CFG.pressureThreshold);
+	}
+	if (elAngle) {
+		elAngle.value = CFG.minSpawnAngle;
+		if (elAngleVal) elAngleVal.textContent = Math.round(CFG.minSpawnAngle) + "°";
+	}
+}
 function selectedUnit() {
 	if (CFG.segMode) return typeof SEL !== "undefined" && SEL.seg && GR.segById.has(SEL.seg.id) ? SEL.seg : null;
 	return typeof SEL !== "undefined" && SEL.node && GR.nodeById.has(SEL.node.id) ? SEL.node : null;
 }
 function unitName() {
 	return CFG.segMode ? "segment" : "node";
+}
+// node pressure: its own fill in node mode, the fullest incident pipe in pipe mode
+function nodePressure(n) {
+	if (!CFG.segMode) return pressureOf(n);
+	let m = 0;
+	for (let i = 0; i < GR.segs.length; i++) {
+		const s = GR.segs[i];
+		if (s.na === n || s.nb === n) {
+			const p = pressureOf(s);
+			if (p > m) m = p;
+		}
+	}
+	return m;
 }
 function nodeTipText(node, copyX, copyY) {
 	const depth = node.water / node.area;
@@ -82,7 +108,7 @@ function nodeTipText(node, copyX, copyY) {
 		"\nvolume=" + fmt(st.water, 0) + " capacity=" + fmt(st.cap, 0) +
 		"\nfill=" + fmt(st.cap > 0 ? st.water / st.cap * 100 : 0, 1) + "% area=" + fmt(node.area, 1) +
 		"\ndepth=" + fmt(depth) + " terrain=" + fmt(elev) +
-		"\nsurface=" + fmt(elev + depth);
+		"\nsurface=" + fmt(elev + depth) + " pressure=" + fmt(nodePressure(node));
 }
 function segTipText(seg) {
 	const drop = dropOf(seg);
@@ -91,7 +117,8 @@ function segTipText(seg) {
 	return "segment #" + seg.id + " " + seg.na.id + "->" + seg.nb.id + " " + dir +
 		"\nlength=" + fmt(seg.len) + " resistance=" + seg.res.toExponential(2) +
 		"\ndrop=" + fmt(drop) + " depthDiff=" + fmt(seg.na.water / seg.na.area - seg.nb.water / seg.nb.area) + " potential=" + fmt(pot) +
-		"\nproposed=" + fmt(pot / seg.res, 0) + "/s actual=" + fmt(seg.actRate, 0) + "/s" + (CFG.segMode ? pipeTipLines(seg) : "");
+		"\nproposed=" + fmt(pot / seg.res, 0) + "/s actual=" + fmt(seg.actRate, 0) + "/s" + (CFG.segMode ? pipeTipLines(seg) : "") +
+		"\npressure=" + fmt(pressureOf(seg));
 }
 function pipeTipLines(seg) {
 	return "\nwidth=" + fmt(seg.w) + " volume=" + fmt(seg.water, 0) + " capacity=" + fmt(seg.cap, 0) +
@@ -174,6 +201,12 @@ function initUi() {
 	elChkFreeSurface.checked = CFG.showFreeSurface;
 	elChkArrows = $("chkArrows");
 	elChkParticles = $("chkParticles");
+	elChkSpawn = $("chkSpawn");
+	elChkPressure = $("chkPressure");
+	elPressure = $("pressureInp");
+	elPressureVal = $("pressureVal");
+	elAngle = $("angleInp");
+	elAngleVal = $("angleVal");
 	elChkArrows.checked = flowArrowsOn();
 	elChkParticles.checked = flowParticlesOn();
 	elPause.onclick = () => { SIM.paused = !SIM.paused; uiSyncPause(); };
@@ -235,6 +268,10 @@ function initUi() {
 	// each solver remembers its own choice; pipe mode starts with both off (config defaults)
 	elChkArrows.onchange = () => { if (CFG.segMode) CFG.pipeShowArrows = elChkArrows.checked; else CFG.showArrows = elChkArrows.checked; };
 	elChkParticles.onchange = () => { if (CFG.segMode) CFG.pipeShowParticles = elChkParticles.checked; else CFG.showParticles = elChkParticles.checked; };
+	elChkSpawn.onchange = () => { CFG.spawnEnabled = elChkSpawn.checked; };
+	elChkPressure.onchange = () => { CFG.pressureView = elChkPressure.checked; };
+	elPressure.oninput = () => { const v = parseFloat(elPressure.value); if (isFinite(v) && v >= 0) { CFG.pressureThreshold = v; if (elPressureVal) elPressureVal.textContent = fmt(v); } };
+	elAngle.oninput = () => { const v = parseFloat(elAngle.value); if (isFinite(v) && v >= 0 && v <= 180) { CFG.minSpawnAngle = v; if (elAngleVal) elAngleVal.textContent = Math.round(v) + "°"; } };
 	elChkRotate.onchange = () => setRotate(elChkRotate.checked);
 	elChkAdaptive.onchange = () => { EDIT.adaptive = elChkAdaptive.checked; };
 	elChkDiag.onchange = () => {
@@ -260,7 +297,8 @@ function initUi() {
 	// blur keeps Space on the canvas after a toolbar click
 	$("toolbar").addEventListener("click", (e) => { if (e.target.tagName === "BUTTON") e.target.blur(); });
 	uiSyncMode();
+	uiSyncPressure();
 	uiSyncPause();
 	drawGravity();
 }
-if (typeof module !== "undefined") module.exports = { initUi, uiSyncPause, uiSyncGravity, uiSyncMode, drawGravity, nodeTipText, segTipText, uiHoverTip, uiHideTip, refreshDiag };
+if (typeof module !== "undefined") module.exports = { initUi, uiSyncPause, uiSyncGravity, uiSyncMode, uiSyncPressure, drawGravity, nodeTipText, segTipText, uiHoverTip, uiHideTip, refreshDiag };

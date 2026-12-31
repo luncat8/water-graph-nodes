@@ -48,6 +48,7 @@ function drainNode(node) {
 function simStep() {
 	if (CFG.segMode) simStepSeg();
 	else simStepNode();
+	simSpawnStep();
 }
 function simStepNode() {
 	const dt = CFG.dt;
@@ -267,6 +268,84 @@ function switchSegMode(on) {
 	simResetTotals();
 	return rem;
 }
+// pressure is the unit's own fill plus the fullest upstream storage unit stacked above it:
+// a full node fed by a full upstream node (or a full pipe fed by a full upstream pipe) reads 2.
+function unitFill(u) {
+	return u.cap > 0 ? u.water / u.cap : 0;
+}
+// signed virtual elevation change from node to the other end of seg (<0 = other end is higher)
+function elevOut(seg, node) {
+	return seg.na === node ? dropOf(seg) : -dropOf(seg);
+}
+// node mode: fullest upstream node reached via an above (downhill-feeding) incident segment
+function maxUpstreamNodeFill(node) {
+	let m = 0;
+	for (let i = 0; i < GR.segs.length; i++) {
+		const s = GR.segs[i];
+		if (s.na !== node && s.nb !== node) continue;
+		if (elevOut(s, node) >= 0) continue;
+		const other = s.na === node ? s.nb : s.na;
+		const f = unitFill(other);
+		if (f > m) m = f;
+	}
+	return m;
+}
+// pipe mode: fullest upstream segment feeding the uphill end of seg
+function maxUpstreamSegFill(seg) {
+	const up = dropOf(seg) >= 0 ? seg.na : seg.nb;
+	let m = 0;
+	for (let i = 0; i < GR.segs.length; i++) {
+		const s = GR.segs[i];
+		if (s === seg || (s.na !== up && s.nb !== up)) continue;
+		if (elevOut(s, up) >= 0) continue;
+		const f = unitFill(s);
+		if (f > m) m = f;
+	}
+	return m;
+}
+function pressureOf(unit) {
+	const p = unitFill(unit) + (CFG.segMode ? maxUpstreamSegFill(unit) : maxUpstreamNodeFill(unit));
+	return p;
+}
+// node mode: a downhill segment leading to a node with spare capacity
+function canDrainNode(node) {
+	for (let i = 0; i < GR.segs.length; i++) {
+		const s = GR.segs[i];
+		if (s.na !== node && s.nb !== node) continue;
+		if (elevOut(s, node) <= 0) continue;
+		const other = s.na === node ? s.nb : s.na;
+		if (unitFill(other) < 1) return true;
+	}
+	return false;
+}
+// pipe mode: a downhill segment at the downhill end with spare capacity
+function canDrainSeg(seg) {
+	const down = dropOf(seg) >= 0 ? seg.nb : seg.na;
+	for (let i = 0; i < GR.segs.length; i++) {
+		const s = GR.segs[i];
+		if (s === seg || (s.na !== down && s.nb !== down)) continue;
+		if (elevOut(s, down) <= 0) continue;
+		if (unitFill(s) < 1) return true;
+	}
+	return false;
+}
+function canDrain(unit) {
+	return CFG.segMode ? canDrainSeg(unit) : canDrainNode(unit);
+}
+// relieve the single most-pressured trapped unit, at most one spawn per step
+function simSpawnStep() {
+	if (!CFG.spawnEnabled || GRAV.s <= 0) return;
+	const units = CFG.segMode ? GR.segs : GR.nodes;
+	let best = null, bestP = -1;
+	for (let i = 0; i < units.length; i++) {
+		const u = units[i];
+		if (canDrain(u)) continue;
+		const p = pressureOf(u);
+		if (p < CFG.pressureThreshold) continue;
+		if (p > bestP) { bestP = p; best = u; }
+	}
+	if (best) spawnDrainFrom(best);
+}
 function simAdvance(realDt) {
 	if (SIM.paused || !(realDt > 0)) return 0;
 	if (SIM.rain) {
@@ -288,4 +367,4 @@ function simAdvance(realDt) {
 	}
 	return ran;
 }
-if (typeof module !== "undefined") module.exports = { SIM, TOT, totalWater, fillTotals, simResetTotals, injectTo, injectRandom, drainNode, simStep, simStepNode, simStepSeg, switchSegMode, buildAdjacency, proposeFlows, simAdvance };
+if (typeof module !== "undefined") module.exports = { SIM, TOT, totalWater, fillTotals, simResetTotals, injectTo, injectRandom, drainNode, simStep, simStepNode, simStepSeg, switchSegMode, buildAdjacency, proposeFlows, simAdvance, unitFill, elevOut, pressureOf, canDrain, simSpawnStep };

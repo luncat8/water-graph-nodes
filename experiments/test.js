@@ -12,7 +12,7 @@ sandbox.globalThis = sandbox;
 vm.createContext(sandbox);
 for (const src of srcs) vm.runInContext(fs.readFileSync(path.join(root, src), "utf8"), sandbox, { filename: src });
 const ev = (c) => vm.runInContext(c, sandbox);
-const A = ev("({CFG,GR,GRAV,SIM,EDIT,SEL,HOV,VIEW,PAN,PINCH,PTRS,HIT,segSegHit,addNodeXY,addSegDisp,findSegBetween,clearGraph,mergeNodes,removeNode,degreeOf,relaxChainsAt,resizeNode,refreshRes,nearestNodeAt,addDrawSeg,setGravity,setGravityVec,dropOf,loadScene,serializeGraph,restoreGraph,saveGraph,simStep,simAdvance,simResetTotals,totalWater,fillTotals,injectTo,injectRandom,drainNode,setRotate,worldToScreen,screenToWorld,panBy,resetView,zoomAt,flowArrowsOn,flowParticlesOn,panBegin,panMove,panEnd,pinchSync,ptrDown,ptrUp,strokeBegin,strokeMove,strokeEnd,updateHover,deleteSelection,nodeTipText,segTipText,segColor,uiSyncGravity,segSolveH,segWaterAt,segDepthMean,resizeSeg,nodeDrawR,refreshDrawRadii,switchSegMode,addWaterAt,nodeStorage,buildAdjacency,draw})");
+const A = ev("({CFG,GR,GRAV,SIM,EDIT,SEL,HOV,VIEW,PAN,PINCH,PTRS,HIT,segSegHit,addNodeXY,addSegDisp,findSegBetween,clearGraph,mergeNodes,removeNode,degreeOf,relaxChainsAt,resizeNode,refreshRes,nearestNodeAt,addDrawSeg,setGravity,setGravityVec,dropOf,loadScene,serializeGraph,restoreGraph,saveGraph,simStep,simAdvance,simResetTotals,totalWater,fillTotals,injectTo,injectRandom,drainNode,setRotate,worldToScreen,screenToWorld,panBy,resetView,zoomAt,flowArrowsOn,flowParticlesOn,panBegin,panMove,panEnd,pinchSync,ptrDown,ptrUp,strokeBegin,strokeMove,strokeEnd,updateHover,deleteSelection,nodeTipText,segTipText,segColor,uiSyncGravity,segSolveH,segWaterAt,segDepthMean,resizeSeg,nodeDrawR,refreshDrawRadii,switchSegMode,addWaterAt,nodeStorage,buildAdjacency,pressureOf,canDrain,unitFill,simSpawnStep,spawnDrainFrom,pressureBucket,pressureColor,uiSyncPressure,draw})");
 let passed = 0, failed = 0;
 function test(name, fn) {
 	try { fn(); passed++; console.log("ok " + name); }
@@ -1246,6 +1246,331 @@ test("pan_click_threshold_and_pinch_zoom", () => {
 		A.VIEW.ch = old.ch;
 		A.setRotate(old.rotate);
 		ev("updatePhi()");
+	}
+});
+
+test("pressure_full_node_with_full_upstream_reads_two", () => {
+	fresh();
+	A.setGravity(180, 1);
+	const a = A.addNodeXY(400, 200), b = A.addNodeXY(400, 260);
+	a.water = a.cap; b.water = b.cap;
+	A.addSegDisp(a, b, 0, 60);
+	A.simResetTotals();
+	approx(A.pressureOf(b), 2, 1e-9, "pressure b");
+	assert.strictEqual(A.canDrain(b), false, "b has no drain");
+});
+
+test("pressure_drains_when_downhill_has_room", () => {
+	fresh();
+	A.setGravity(180, 1);
+	const a = A.addNodeXY(400, 200), b = A.addNodeXY(400, 260), c = A.addNodeXY(400, 320);
+	a.water = a.cap; b.water = b.cap;
+	A.addSegDisp(a, b, 0, 60);
+	A.addSegDisp(b, c, 0, 60);
+	A.simResetTotals();
+	assert.strictEqual(A.canDrain(b), true, "b drains into empty c");
+});
+
+test("spawn_disabled_is_noop", () => {
+	fresh();
+	A.setGravity(180, 1);
+	A.CFG.spawnEnabled = false;
+	const a = A.addNodeXY(400, 200), b = A.addNodeXY(400, 260);
+	a.water = a.cap; b.water = b.cap;
+	A.addSegDisp(a, b, 0, 60);
+	A.simResetTotals();
+	const n0 = A.GR.nodes.length, s0 = A.GR.segs.length;
+	for (let i = 0; i < 20; i++) A.simStep();
+	assert.strictEqual(A.GR.nodes.length, n0, "no new nodes");
+	assert.strictEqual(A.GR.segs.length, s0, "no new segs");
+});
+
+test("spawn_creates_downhill_segment_and_node", () => {
+	fresh();
+	A.setGravity(180, 1);
+	A.CFG.spawnEnabled = true;
+	A.CFG.pressureThreshold = 2;
+	const a = A.addNodeXY(400, 200), b = A.addNodeXY(400, 260);
+	a.water = a.cap; b.water = b.cap;
+	A.addSegDisp(a, b, 0, 60);
+	A.simResetTotals();
+	const n0 = A.GR.nodes.length, s0 = A.GR.segs.length;
+	A.simStep();
+	assert.strictEqual(A.GR.segs.length, s0 + 1, "one new seg");
+	assert.strictEqual(A.GR.nodes.length, n0 + 1, "one new node");
+	const ns = A.GR.segs[A.GR.segs.length - 1];
+	approx(ns.len, A.CFG.L, 1e-6, "spawned seg length L");
+	const nn = ns.nb !== b ? ns.nb : ns.na;
+	assert.strictEqual(nn.water, 0, "new node empty");
+	assert.ok(nn.y > b.y, "new node is downhill of b");
+	assert.ok(Math.abs(err()) < 1e-9, "conservation after spawn err=" + err());
+	invariants();
+	A.CFG.spawnEnabled = false;
+});
+
+test("spawn_respects_min_angle", () => {
+	fresh();
+	A.setGravity(180, 1);
+	A.CFG.spawnEnabled = true;
+	A.CFG.pressureThreshold = 0;
+	A.CFG.minSpawnAngle = 45;
+	const n = A.addNodeXY(400, 300);
+	const a30 = 30 * Math.PI / 180;
+	A.addSegDisp(n, A.addNodeXY(400 + 30 * Math.sin(a30), 300 + 30 * Math.cos(a30)), 30 * Math.sin(a30), 30 * Math.cos(a30));
+	assert.strictEqual(A.spawnDrainFrom(n), null, "30deg blocks spawn");
+	const m = A.addNodeXY(400, 400);
+	const a60 = 60 * Math.PI / 180;
+	A.addSegDisp(m, A.addNodeXY(400 + 30 * Math.sin(a60), 400 + 30 * Math.cos(a60)), 30 * Math.sin(a60), 30 * Math.cos(a60));
+	const seg = A.spawnDrainFrom(m);
+	assert.ok(seg, "60deg allows spawn");
+	approx(seg.len, A.CFG.L, 1e-6, "spawned len");
+	invariants();
+	A.CFG.spawnEnabled = false;
+});
+
+test("spawn_merges_nearby_node", () => {
+	fresh();
+	A.setGravity(180, 1);
+	A.CFG.spawnEnabled = true;
+	const b = A.addNodeXY(400, 300);
+	const target = A.addNodeXY(400, 300 + A.CFG.L);
+	A.simResetTotals();
+	const n0 = A.GR.nodes.length, s0 = A.GR.segs.length;
+	const seg = A.spawnDrainFrom(b);
+	assert.ok(seg, "spawn merged with target");
+	assert.strictEqual(A.GR.nodes.length, n0, "no new node (merged)");
+	assert.strictEqual(A.GR.segs.length, s0 + 1, "one new seg");
+	assert.ok(seg.na === b || seg.nb === b, "seg attaches to b");
+	assert.ok(seg.na === target || seg.nb === target, "seg attaches to target");
+	approx(seg.len, A.CFG.L, 1e-6, "merged seg length");
+	invariants();
+	A.CFG.spawnEnabled = false;
+});
+
+test("spawn_skips_short_leftover", () => {
+	fresh();
+	A.setGravity(180, 1);
+	A.CFG.spawnEnabled = true;
+	const oldL = A.CFG.L;
+	A.CFG.L = 8;
+	const b = A.addNodeXY(400, 300);
+	A.addNodeXY(400, 303);
+	A.simResetTotals();
+	const n0 = A.GR.nodes.length, s0 = A.GR.segs.length;
+	assert.strictEqual(A.spawnDrainFrom(b), null, "short leftover skipped");
+	assert.strictEqual(A.GR.segs.length, s0, "no new seg");
+	assert.strictEqual(A.GR.nodes.length, n0, "no new node");
+	A.CFG.L = oldL;
+	A.CFG.spawnEnabled = false;
+});
+
+test("spawn_skips_on_crossing", () => {
+	fresh();
+	A.setGravity(180, 1);
+	A.CFG.spawnEnabled = true;
+	const b = A.addNodeXY(400, 300);
+	const l = A.addNodeXY(300, 315), r = A.addNodeXY(500, 315);
+	A.addSegDisp(l, r, 200, 0);
+	A.simResetTotals();
+	assert.strictEqual(A.spawnDrainFrom(b), null, "crossing blocks spawn");
+	A.CFG.spawnEnabled = false;
+});
+
+test("spawn_respects_threshold", () => {
+	fresh();
+	A.setGravity(180, 1);
+	A.CFG.spawnEnabled = true;
+	const b = A.addNodeXY(400, 300);
+	b.water = b.cap;
+	A.simResetTotals();
+	A.CFG.pressureThreshold = 2;
+	const s0 = A.GR.segs.length;
+	A.simStep();
+	assert.strictEqual(A.GR.segs.length, s0, "pressure 1 below threshold 2: no spawn");
+	A.CFG.pressureThreshold = 1;
+	A.simStep();
+	assert.strictEqual(A.GR.segs.length, s0 + 1, "pressure 1 meets threshold 1: spawn");
+	invariants();
+	A.CFG.spawnEnabled = false;
+	A.CFG.pressureThreshold = 2;
+});
+
+test("pipe_spawn_full_trapped_segment", () => {
+	fresh();
+	A.setGravity(180, 1);
+	A.CFG.segMode = true;
+	A.CFG.spawnEnabled = true;
+	A.CFG.pressureThreshold = 2;
+	const up = A.addNodeXY(400, 200), mid = A.addNodeXY(400, 260), down = A.addNodeXY(400, 320);
+	const sUp = A.addSegDisp(up, mid, 0, 60);
+	const sDown = A.addSegDisp(mid, down, 0, 60);
+	sUp.water = sUp.cap;
+	sDown.water = sDown.cap;
+	A.simResetTotals();
+	approx(A.pressureOf(sDown), 2, 1e-9, "seg pressure");
+	assert.strictEqual(A.canDrain(sDown), false, "trapped");
+	const s0 = A.GR.segs.length, n0 = A.GR.nodes.length;
+	A.simStep();
+	assert.strictEqual(A.GR.segs.length, s0 + 1, "pipe spawn adds seg");
+	assert.strictEqual(A.GR.nodes.length, n0 + 1, "pipe spawn adds node");
+	const ns = A.GR.segs[A.GR.segs.length - 1];
+	assert.ok(ns.na === down || ns.nb === down, "new seg attaches to downhill end");
+	approx(ns.len, A.CFG.L, 1e-6, "pipe spawn len");
+	assert.ok(Math.abs(err()) < 1e-9, "pipe conservation err=" + err());
+	invariants();
+	A.CFG.spawnEnabled = false;
+	A.CFG.segMode = false;
+});
+
+test("spawn_one_per_step", () => {
+	fresh();
+	A.setGravity(180, 1);
+	A.CFG.spawnEnabled = true;
+	A.CFG.pressureThreshold = 2;
+	const a1 = A.addNodeXY(100, 200), b1 = A.addNodeXY(100, 260);
+	const a2 = A.addNodeXY(700, 200), b2 = A.addNodeXY(700, 260);
+	a1.water = a1.cap; b1.water = b1.cap;
+	a2.water = a2.cap; b2.water = b2.cap;
+	A.addSegDisp(a1, b1, 0, 60);
+	A.addSegDisp(a2, b2, 0, 60);
+	A.simResetTotals();
+	const s0 = A.GR.segs.length;
+	A.simStep();
+	assert.strictEqual(A.GR.segs.length, s0 + 1, "one spawn per step");
+	invariants();
+	A.CFG.spawnEnabled = false;
+});
+
+test("pressure_tooltips_include_pressure", () => {
+	fresh();
+	A.setGravity(180, 1);
+	const a = A.addNodeXY(400, 200), b = A.addNodeXY(400, 260);
+	a.water = a.cap; b.water = b.cap;
+	A.addSegDisp(a, b, 0, 60);
+	const nt = A.nodeTipText(b, 400, 260);
+	assert.ok(nt.includes("pressure="), "node tip pressure: " + nt);
+	const st = A.segTipText(A.GR.segs[0]);
+	assert.ok(st.includes("pressure="), "seg tip pressure: " + st);
+});
+
+test("pressure_view_colors_nodes_in_node_mode", () => {
+	const oldCfg = { pv: A.CFG.pressureView, a: A.CFG.showArrows, p: A.CFG.showParticles, seg: A.CFG.segMode };
+	const oldView = { cw: A.VIEW.cw, ch: A.VIEW.ch, dpr: A.VIEW.dpr, rotate: A.VIEW.rotate, zoom: A.VIEW.zoom, panX: A.VIEW.panX, panY: A.VIEW.panY };
+	const fills = [];
+	const ctx = {
+		setTransform() {}, fillRect() {}, beginPath() {}, moveTo() {}, lineTo() {}, closePath() {},
+		stroke() {}, arc() {}, fill() { fills.push(this.fillStyle); }, save() {}, clip() {}, translate() {}, rotate() {}, restore() {}, fillText() {}
+	};
+	sandbox.__renderCtx = ctx;
+	try {
+		ev("ctx = __renderCtx");
+		A.VIEW.cw = 800; A.VIEW.ch = 600; A.VIEW.dpr = 1; A.VIEW.rotate = false; A.resetView();
+		fresh();
+		A.CFG.segMode = false;
+		A.CFG.showArrows = false; A.CFG.showParticles = false;
+		A.CFG.pressureView = true;
+		const a = A.addNodeXY(400, 200), b = A.addNodeXY(400, 260);
+		a.water = a.cap; b.water = b.cap;
+		A.addSegDisp(a, b, 0, 60);
+		fills.length = 0;
+		A.draw();
+		assert.ok(fills.includes("#e0563f"), "pressure-2 node is red, got " + fills.join(","));
+		A.CFG.pressureView = false;
+		fills.length = 0;
+		A.draw();
+		assert.ok(!fills.includes("#e0563f"), "no pressure red when view off");
+	} finally {
+		ev("ctx = null");
+		A.CFG.pressureView = oldCfg.pv; A.CFG.showArrows = oldCfg.a; A.CFG.showParticles = oldCfg.p; A.CFG.segMode = oldCfg.seg;
+		A.VIEW.cw = oldView.cw; A.VIEW.ch = oldView.ch; A.VIEW.dpr = oldView.dpr; A.VIEW.rotate = oldView.rotate;
+		A.VIEW.zoom = oldView.zoom; A.VIEW.panX = oldView.panX; A.VIEW.panY = oldView.panY;
+		fresh();
+	}
+});
+
+test("pressure_view_colors_pipes_in_pipe_mode", () => {
+	const oldCfg = { pv: A.CFG.pressureView, pa: A.CFG.pipeShowArrows, pp: A.CFG.pipeShowParticles, seg: A.CFG.segMode };
+	const oldView = { cw: A.VIEW.cw, ch: A.VIEW.ch, dpr: A.VIEW.dpr, rotate: A.VIEW.rotate, zoom: A.VIEW.zoom, panX: A.VIEW.panX, panY: A.VIEW.panY };
+	const fills = [];
+	const ctx = {
+		setTransform() {}, fillRect() {}, beginPath() {}, moveTo() {}, lineTo() {}, closePath() {},
+		stroke() {}, arc() {}, fill() { fills.push(this.fillStyle); }, save() {}, clip() {}, translate() {}, rotate() {}, restore() {}, fillText() {}
+	};
+	sandbox.__renderCtx = ctx;
+	try {
+		ev("ctx = __renderCtx");
+		A.VIEW.cw = 800; A.VIEW.ch = 600; A.VIEW.dpr = 1; A.VIEW.rotate = false; A.resetView();
+		fresh();
+		A.CFG.segMode = true;
+		A.CFG.pipeShowArrows = false; A.CFG.pipeShowParticles = false;
+		A.CFG.pressureView = true;
+		const up = A.addNodeXY(400, 200), mid = A.addNodeXY(400, 260), down = A.addNodeXY(400, 320);
+		const sUp = A.addSegDisp(up, mid, 0, 60), sDown = A.addSegDisp(mid, down, 0, 60);
+		sUp.water = sUp.cap; sDown.water = sDown.cap;
+		fills.length = 0;
+		A.draw();
+		assert.ok(fills.includes("#e0563f"), "pressure-2 pipe is red, got " + fills.join(","));
+		A.CFG.pressureView = false;
+		fills.length = 0;
+		A.draw();
+		assert.ok(fills.includes("#3f8fd8"), "full pipe shows water blue when view off");
+		assert.ok(!fills.includes("#e0563f"), "no pressure red when view off");
+	} finally {
+		ev("ctx = null");
+		A.CFG.pressureView = oldCfg.pv; A.CFG.pipeShowArrows = oldCfg.pa; A.CFG.pipeShowParticles = oldCfg.pp; A.CFG.segMode = oldCfg.seg;
+		A.VIEW.cw = oldView.cw; A.VIEW.ch = oldView.ch; A.VIEW.dpr = oldView.dpr; A.VIEW.rotate = oldView.rotate;
+		A.VIEW.zoom = oldView.zoom; A.VIEW.panX = oldView.panX; A.VIEW.panY = oldView.panY;
+		fresh();
+	}
+});
+
+test("fake_dom_boot_wires_pressure_controls", () => {
+	const ids = Array.from(html.matchAll(/id="([^"]+)"/g), (m) => m[1]);
+	const mkCtx = () => new Proxy({}, { get: (t, k) => (k in t ? t[k] : () => {}), set: (t, k, v) => { t[k] = v; return true; } });
+	const els = {};
+	for (const id of ids) {
+		els[id] = {
+			id, value: "", checked: false, textContent: "", title: "", hidden: false, width: 0, height: 0,
+			style: {}, tagName: "DIV", setAttribute() {}, getAttribute() { return null; }, blur() {}, focus() {},
+			getBoundingClientRect() { return { left: 0, top: 0, width: 1280, height: 800 }; },
+			setPointerCapture() {}, releasePointerCapture() {}, addEventListener() {}, removeEventListener() {},
+			classList: { toggle() {}, add() {}, remove() {}, contains() { return false; } },
+			getContext() { return mkCtx(); }
+		};
+	}
+	sandbox.document = { getElementById: (id) => els[id] || null, createElement: () => ({ style: {}, getContext: () => mkCtx(), addEventListener() {}, setAttribute() {}, getBoundingClientRect() { return { left: 0, top: 0, width: 0, height: 0 }; } }), addEventListener() {} };
+	sandbox.innerWidth = 1280; sandbox.innerHeight = 800; sandbox.devicePixelRatio = 1;
+	let rafCb = null;
+	sandbox.requestAnimationFrame = (cb) => { rafCb = cb; return 1; };
+	sandbox.cancelAnimationFrame = () => {};
+	sandbox.addEventListener = () => {};
+	try {
+		ev("boot()");
+		assert.ok(typeof els.chkSpawn.onchange === "function", "spawn checkbox wired");
+		assert.ok(typeof els.pressureInp.oninput === "function", "threshold slider wired");
+		assert.ok(typeof els.angleInp.oninput === "function", "angle slider wired");
+		assert.ok(typeof els.chkPressure.onchange === "function", "pressure view wired");
+		els.chkSpawn.checked = true; els.chkSpawn.onchange();
+		assert.strictEqual(A.CFG.spawnEnabled, true, "spawn checkbox sets CFG");
+		els.pressureInp.value = "3"; els.pressureInp.oninput();
+		approx(A.CFG.pressureThreshold, 3, 1e-9, "threshold slider sets CFG");
+		els.angleInp.value = "60"; els.angleInp.oninput();
+		approx(A.CFG.minSpawnAngle, 60, 1e-9, "angle slider sets CFG");
+		els.chkPressure.checked = true; els.chkPressure.onchange();
+		assert.strictEqual(A.CFG.pressureView, true, "pressure view sets CFG");
+		assert.ok(A.GR.nodes.length > 0, "scene A loaded by boot");
+		for (let i = 0; i < 5; i++) rafCb();
+		assert.ok(A.GR.segs.length > 0, "frames ran without throwing");
+	} finally {
+		delete sandbox.document;
+		delete sandbox.requestAnimationFrame;
+		delete sandbox.cancelAnimationFrame;
+		delete sandbox.addEventListener;
+		A.CFG.spawnEnabled = false;
+		A.CFG.pressureThreshold = 2;
+		A.CFG.minSpawnAngle = 45;
+		A.CFG.pressureView = false;
+		fresh();
 	}
 });
 

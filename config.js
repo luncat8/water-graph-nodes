@@ -26,6 +26,10 @@ const CFG = {
 	showParticles: true,
 	pipeShowArrows: false,
 	pipeShowParticles: false,
+	spawnEnabled: false,
+	pressureThreshold: 2,
+	minSpawnAngle: 45,
+	pressureView: false,
 	zoomMin: 0.25,
 	zoomMax: 8
 };

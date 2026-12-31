@@ -132,6 +132,7 @@ function finishLoad() {
 	refreshDrawRadii();
 	if (typeof uiSyncGravity === "function") uiSyncGravity();
 	if (typeof uiSyncMode === "function") uiSyncMode();
+	if (typeof uiSyncPressure === "function") uiSyncPressure();
 }
 function loadScene(name) {
 	clearGraph();
