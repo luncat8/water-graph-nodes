@@ -298,10 +298,11 @@ function draw() {
 	// visible world is a screen-diagonal disc around the camera centre, in world units
 	screenToWorld(VIEW.cw * 0.5, VIEW.ch * 0.5, _vc);
 	const reach = Math.hypot(VIEW.cw, VIEW.ch) * 0.5 / VIEW.zoom;
-	const kx0 = Math.floor((_vc.x - reach) / CFG.W);
-	const kx1 = Math.floor((_vc.x + reach) / CFG.W);
-	const ky0 = Math.floor((_vc.y - reach) / CFG.H);
-	const ky1 = Math.floor((_vc.y + reach) / CFG.H);
+	// pad one tile ring: a segment copy anchored outside the disc can still cross into view from the top/left
+	const kx0 = Math.floor((_vc.x - reach) / CFG.W) - 1;
+	const kx1 = Math.floor((_vc.x + reach) / CFG.W) + 1;
+	const ky0 = Math.floor((_vc.y - reach) / CFG.H) - 1;
+	const ky1 = Math.floor((_vc.y + reach) / CFG.H) + 1;
 	const arrowsOn = flowArrowsOn(), particlesOn = flowParticlesOn();
 	for (let ky = ky0; ky <= ky1; ky++) {
 		for (let kx = kx0; kx <= kx1; kx++) {

@@ -1197,6 +1197,78 @@ test("pipe_mode_default_hides_arrows_and_particles_in_draw", () => {
 	}
 });
 
+test("seam_segment_copies_render_from_adjacent_tiles", () => {
+	const oldView = { cw: A.VIEW.cw, ch: A.VIEW.ch, dpr: A.VIEW.dpr, rotate: A.VIEW.rotate, zoom: A.VIEW.zoom, panX: A.VIEW.panX, panY: A.VIEW.panY };
+	const strokes = [];
+	const ctx = {
+		setTransform() {}, fillRect() {}, beginPath() {},
+		moveTo(x, y) { this._x = x; this._y = y; },
+		lineTo(x, y) { strokes.push([this._x, this._y, x, y, this.lineWidth, this.strokeStyle]); },
+		closePath() {}, stroke() {}, arc() {}, fill() {}, save() {}, clip() {}, translate() {}, rotate() {}, scale() {}, restore() {}, fillText() {}, drawImage() {}
+	};
+	// a copy anchored in the top/left neighbour tile must still be stroked whenever it reaches on screen
+	const spec = [
+		[790, 300, 10, 300],
+		[10, 300, 790, 300],
+		[400, 590, 400, 10],
+		[400, 10, 400, 590],
+		[100, 300, 700, 300]
+	];
+	sandbox.__renderCtx = ctx;
+	try {
+		ev("ctx = __renderCtx");
+		A.VIEW.cw = 1280;
+		A.VIEW.ch = 800;
+		A.VIEW.dpr = 1;
+		A.VIEW.rotate = false;
+		for (const zoom of [1, 1.5, 2, 4, 8]) {
+			for (const pan of [[0, 0], [-300, -200], [300, 200], [-520, 260], [520, -260]]) {
+				A.VIEW.zoom = zoom;
+				A.VIEW.panX = pan[0];
+				A.VIEW.panY = pan[1];
+				fresh();
+				A.CFG.segMode = false;
+				for (const p of spec) {
+					const na = A.addNodeXY(p[0], p[1]), nb = A.addNodeXY(p[2], p[3]);
+					A.addSegDisp(na, nb, A.deltaWrap(p[2] - p[0], A.CFG.W), A.deltaWrap(p[3] - p[1], A.CFG.H));
+				}
+				A.SEL.seg = null;
+				A.HOV.seg = null;
+				strokes.length = 0;
+				A.draw();
+				const drawn = strokes.filter((s) => s[5] === "#41506b");
+				const out = { x: 0, y: 0 };
+				const near = (a, b) => Math.abs(a - b) <= 1e-6;
+				for (const s of A.GR.segs) {
+					for (let ky = -3; ky <= 3; ky++) {
+						for (let kx = -3; kx <= 3; kx++) {
+							A.worldToScreen(s.na.x + kx * A.CFG.W, s.na.y + ky * A.CFG.H, out);
+							const ax = out.x, ay = out.y;
+							A.worldToScreen(s.na.x + s.dx + kx * A.CFG.W, s.na.y + s.dy + ky * A.CFG.H, out);
+							const bx = out.x, by = out.y;
+							const onX = Math.min(ax, bx) <= A.VIEW.cw && Math.max(ax, bx) >= 0;
+							const onY = Math.min(ay, by) <= A.VIEW.ch && Math.max(ay, by) >= 0;
+							if (!onX || !onY) continue;
+							assert.ok(drawn.some((d) => near(d[0], ax) && near(d[1], ay) && near(d[2], bx) && near(d[3], by)),
+								"missing copy tile " + kx + "," + ky + " zoom " + zoom + " pan " + pan[0] + "," + pan[1]);
+						}
+					}
+				}
+			}
+		}
+	} finally {
+		ev("ctx = null");
+		A.VIEW.cw = oldView.cw;
+		A.VIEW.ch = oldView.ch;
+		A.VIEW.dpr = oldView.dpr;
+		A.VIEW.rotate = oldView.rotate;
+		A.VIEW.zoom = oldView.zoom;
+		A.VIEW.panX = oldView.panX;
+		A.VIEW.panY = oldView.panY;
+		fresh();
+	}
+});
+
 test("pan_click_threshold_and_pinch_zoom", () => {
 	const old = { zoom: A.VIEW.zoom, panX: A.VIEW.panX, panY: A.VIEW.panY, rotate: A.VIEW.rotate, cw: A.VIEW.cw, ch: A.VIEW.ch };
 	try {
@@ -1874,6 +1946,33 @@ test("heightmap_noise_smooth_and_tileable", () => {
 		const colors = new Set();
 		for (let i = 0; i < d.length; i += 4 * 37) colors.add(d[i] + "," + d[i + 1] + "," + d[i + 2]);
 		assert.ok(colors.size > 20, "tile has varied colors: " + colors.size);
+	} finally {
+		A.CFG.heightmap = old.on; A.CFG.hmScale = old.scale; A.CFG.hmAmp = old.amp;
+		fresh();
+	}
+});
+
+test("heightmap_octaves_stay_one_subdivision_coarse", () => {
+	const old = { on: A.CFG.heightmap, scale: A.CFG.hmScale, amp: A.CFG.hmAmp };
+	const a = { h: 0, gx: 0, gy: 0 };
+	try {
+		A.CFG.heightmap = true;
+		A.CFG.hmScale = 160;
+		A.CFG.hmAmp = 200;
+		A.hmGenerate(424242);
+		assert.strictEqual(A.HM.baseNx, 4, "base nx");
+		assert.strictEqual(A.HM.baseNy, 4, "base ny");
+		assert.strictEqual(A.HM.oct.length, 3, "octave count");
+		const finest = A.HM.oct[A.HM.oct.length - 1];
+		assert.strictEqual(finest.px, A.HM.baseNx * 4, "finest subdivision x is two doublings");
+		assert.strictEqual(finest.py, A.HM.baseNy * 4, "finest subdivision y is two doublings");
+		A.hmSample(799.99, 300, a);
+		const h1 = a.h;
+		A.hmSample(0.01, 300, a);
+		approx(h1, a.h, 0.001, "coarser noise still tiles at the x seam");
+		let min = 1e9, max = -1e9;
+		for (const v of A.HM.grid) { min = Math.min(min, v); max = Math.max(max, v); }
+		assert.ok(max - min > 0.5, "grid height range=" + (max - min));
 	} finally {
 		A.CFG.heightmap = old.on; A.CFG.hmScale = old.scale; A.CFG.hmAmp = old.amp;
 		fresh();

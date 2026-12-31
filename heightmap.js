@@ -1,7 +1,7 @@
 // owns: tileable 2D noise heightfield, its gradient and the cached tile image
 // edit for: octaves, palette, grid resolution
 const HM = { seed: 1, baseNx: 4, baseNy: 4, gw: 200, gh: 150, grid: null, oct: [], tile: null, tileCtx: null, imageData: null, tileData: null, tileW: 0, tileH: 0 };
-const HM_OCTAVES = 4;
+const HM_OCTAVES = 3;
 const HM_GRAD_X = new Float32Array(16), HM_GRAD_Y = new Float32Array(16);
 for (let i = 0; i < 16; i++) {
 	const a = i * Math.PI / 8;
