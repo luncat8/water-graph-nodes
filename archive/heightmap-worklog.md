@@ -58,3 +58,17 @@ next step suggestion:
 - browser visual pass: enable Heightmap, drag Scale/Amplitude, load Test F and
   Test G; confirm the background tiles across the torus, arrows follow the total
   gradient, F basin stays trapped, G flows downhill along the tilt.
+
+## Entry — one subdivision less detail (browser pass follow-up)
+changed:
+- heightmap.js — tune: HM_OCTAVES 4 -> 3, so the finest lattice is 16x16 instead of 32x32 at hmScale 160
+- experiments/test.js — test: `heightmap_octaves_stay_one_subdivision_coarse`
+validation:
+- L0 `node --check` heightmap.js clean; L2 `node experiments/test.js` pass=92 fail=0; the 4 prior
+  heightmap tests (seams, smooth 1px step <0.05, drop across wrap, spawn gradient) still pass
+- negative check: with HM_OCTAVES back at 4 the new test fails `octave count`
+decisions:
+- dropping the finest octave is the smallest knob for "less detailed": hmScale stays the Scale
+  slider's job, and the 200x150 periodic grid plus Catmull-Rom sampling are untouched, so seam
+  continuity and the analytic gradient keep working. Gain renormalises from the octave weights
+  (1.5/1.75), leaving amplitude and hillshade behaviour unchanged; grid height range 1.22.

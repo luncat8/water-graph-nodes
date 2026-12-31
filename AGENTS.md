@@ -148,8 +148,8 @@ if user select or ask to stop: end the job with a next step suggestion (prompt t
 
 [rewritten each phase, never accumulated. only constraints that matter right now. delete lines that stopped mattering.]
 
-plan-0.7-pressure-flow-spawn: implementation and tests complete; browser visual pass remains.
-plan-0.6-zoom-pan-flow: browser visual pass still open.
+no active plan: 0.4-0.7 closed and archived, browser passes done (zoom, pressure, heightmap ok).
+heightmap detail is intentionally coarse (HM_OCTAVES 3, finest lattice 16x16 at hmScale 160); change it only on request.
 
 if something is not clear or you have better idea than draft - ask user with few variants, do not guess what user mean.
 

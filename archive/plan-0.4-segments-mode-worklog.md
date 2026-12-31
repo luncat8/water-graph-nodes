@@ -1,6 +1,6 @@
 # Plan 0.4 segments mode — worklog
 
-Index: plan at `plan-0.4-segments-mode.md` (still active: manual pass list not yet run in a browser).
+Index: plan at `archive/plan-0.4-segments-mode.md` (closed: browser passes for 0.6/0.7 covered link and pipe drawing; the one defect found — seam copies not drawn — is fixed and logged in the plan-0.6 worklog).
 
 ## Evidence
 - `node experiments/test.js` → pass=49 fail=0 scripts=10 (38 prior + 11 pipe checks).

@@ -1,6 +1,6 @@
 # Plan 0.5 draw/solver audit — worklog
 
-Index: plan at `plan-0.5-draw-solver-audit.md` (active: browser visual pass remains).
+Index: plan at `archive/plan-0.5-draw-solver-audit.md` (closed: browser passes over drawing and both solvers followed; no open items).
 
 ## Evidence
 - L0: `node --check` passed for all changed JavaScript and the benchmark; `git diff --check` passed.
